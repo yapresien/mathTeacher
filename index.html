@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MathMentor AI — VCE & AP Calculus Tutor</title>
+  <link rel="stylesheet" href="/static/katex/katex.min.css">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/katex/katex.min.js"></script>
+</head>
+<body>
+  <div class="container">
+    <h1>MathMentor AI</h1>
+    <p class="subtitle">VCE (Methods / Specialist) &amp; AP Calculus Handwriting Validator</p>
+
+    <!-- Upload Card -->
+    <div class="card">
+      <div class="row">
+        <div class="col">
+          <label for="curriculum">Curriculum</label>
+          <select id="curriculum">
+            <option value="VCE">VCE (Mathematical Methods / Specialist)</option>
+            <option value="AP">AP Calculus (AB / BC)</option>
+          </select>
+        </div>
+        <div class="col">
+          <label for="imageInput">Handwritten Work Photo</label>
+          <input id="imageInput" type="file" accept="image/*" />
+        </div>
+      </div>
+
+      <img id="previewImg" class="hidden" alt="Handwriting preview" />
+      <button id="submitBtn" type="button" class="primary-btn">Check My Working</button>
+    </div>
+
+    <!-- Live Status Card -->
+    <div id="statusCard" class="card hidden">
+      <div class="status-header">
+        <span id="statusStageText">Initializing...</span>
+        <span id="elapsedTimer" class="timer-badge">0.0s</span>
+      </div>
+      <div class="progress-track">
+        <div id="progressBar" class="progress-fill"></div>
+      </div>
+      <p id="statusSubtext" class="status-subtext">Connecting to local server...</p>
+    </div>
+
+    <!-- Error Card -->
+    <div id="errorCard" class="card banner-err hidden">
+      <strong>Error:</strong> <span id="errorMessage"></span>
+    </div>
+
+    <!-- Results Section -->
+    <div id="results" class="hidden">
+      <div id="statusBanner" class="card">
+        <div class="banner-top">
+          <strong id="statusTitle"></strong>
+          <span id="problemTypeBadge" class="timer-badge"></span>
+        </div>
+        <p id="statusFeedback" class="banner-feedback"></p>
+      </div>
+
+      <div class="card">
+        <p class="section-label">Detected Problem</p>
+        <div id="problemContainer"></div>
+      </div>
+
+      <div class="card">
+        <p class="section-label">Your Step-by-Step Working (Rendered + LaTeX)</p>
+        <div id="stepsList"></div>
+      </div>
+
+      <div class="card hint-box">
+        <p class="section-label hint-label">Tutor Hint</p>
+        <p id="hintText" class="hint-text"></p>
+      </div>
+
+      <div class="card">
+        <button id="toggleSolBtn" type="button" class="toggle-btn">
+          <span>Show Full Worked Solution (Steps + LaTeX)</span>
+          <span id="solArrow">▼</span>
+        </button>
+        <div id="workedSolutionBox" class="hidden">
+          <div id="workedStepsList"></div>
+          <div class="final-answer-box">
+            <p class="section-label final-answer-label">Final Exact Answer</p>
+            <div id="finalRefContainer"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+  <link rel="stylesheet" href="/static/katex/katex.min.css">
+  <link rel="stylesheet" href="/static/styles.css?v=2">
+  <script src="/static/katex/katex.min.js"></script>
+
+</body>
+</html>
