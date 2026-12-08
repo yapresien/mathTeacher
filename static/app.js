@@ -4,6 +4,8 @@ document.addEventListener("DOMContentLoaded", function () {
   const submitBtn = document.getElementById("submitBtn");
   const toggleSolBtn = document.getElementById("toggleSolBtn");
   let timerId = null;
+  let currentProblemLatex = "";
+  let solutionLoaded = false;
 
   imageInput.addEventListener("change", function () {
     const file = imageInput.files[0];
@@ -13,22 +15,80 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   });
 
-  toggleSolBtn.addEventListener("click", function () {
+  // Load Part 4 (Full Worked Solution Steps) on demand with live spinner + timer
+  toggleSolBtn.addEventListener("click", async function () {
     const box = document.getElementById("workedSolutionBox");
     const arrow = document.getElementById("solArrow");
     box.classList.toggle("hidden");
-    arrow.textContent = box.classList.contains("hidden") ? "▼" : "▲";
+    const isOpen = !box.classList.contains("hidden");
+    arrow.textContent = isOpen ? "▲" : "▼";
+
+    if (isOpen && !solutionLoaded && currentProblemLatex) {
+      const workedList = document.getElementById("workedStepsList");
+      toggleSolBtn.disabled = true;
+
+      workedList.innerHTML =
+        '<div class="inline-loader">' +
+        '<div class="mini-spinner"></div>' +
+        '<span id="solLoaderText">Generating step-by-step worked solution... (0.0s)</span>' +
+        '</div>';
+
+      const solStart = Date.now();
+      const solTimer = setInterval(function () {
+        const elapsed = ((Date.now() - solStart) / 1000).toFixed(1);
+        const label = document.getElementById("solLoaderText");
+        if (label) {
+          label.textContent = "Generating step-by-step worked solution... (" + elapsed + "s)";
+        }
+      }, 100);
+
+      try {
+        const fd = new FormData();
+        fd.append("problem_latex", currentProblemLatex);
+        fd.append("curriculum", document.getElementById("curriculum").value);
+
+        const res = await fetch("/worked-solution", { method: "POST", body: fd });
+        if (!res.ok) throw new Error("Server error (" + res.status + ")");
+        const solData = await res.json();
+
+        workedList.innerHTML = "";
+        const steps = solData.worked_solution || [];
+        if (steps.length === 0) {
+          workedList.innerHTML = "<p style='color:#64748b; font-size:13px;'>No detailed steps returned.</p>";
+        } else {
+          steps.forEach(function (w, idx) {
+            const boxEl = document.createElement("div");
+            boxEl.className = "worked-step";
+
+            const exp = document.createElement("div");
+            exp.className = "worked-step-exp";
+            exp.textContent = "Step " + (idx + 1) + ": " + w.explanation;
+
+            const dualBox = document.createElement("div");
+            renderDualMath(dualBox, w.latex);
+
+            boxEl.appendChild(exp);
+            boxEl.appendChild(dualBox);
+            workedList.appendChild(boxEl);
+          });
+        }
+        solutionLoaded = true;
+      } catch (err) {
+        workedList.innerHTML = "<p style='color:#9f1239; font-size:13px;'>Error loading solution: " + err.message + "</p>";
+      } finally {
+        clearInterval(solTimer);
+        toggleSolBtn.disabled = false;
+      }
+    }
   });
 
   function cleanLatex(rawLatex) {
     let cleaned = String(rawLatex || "").trim();
     while (cleaned.startsWith("$")) cleaned = cleaned.slice(1);
     while (cleaned.endsWith("$")) cleaned = cleaned.slice(0, -1);
-    // Restore any tab character that ate the 't' in \times or \text
-    cleaned = cleaned.replace(/\t/g, "\\t");
+    cleaned = cleaned.replace(/\t/g, "\\t").replace(/\f/g, "\\f").replace(/\r/g, "\\r");
     return cleaned.trim();
   }
-
 
   function renderDualMath(container, rawLatex) {
     container.innerHTML = "";
@@ -136,18 +196,24 @@ document.addEventListener("DOMContentLoaded", function () {
             document.getElementById("statusStageText").textContent = payload.message;
             document.getElementById("statusSubtext").textContent = payload.message;
             document.getElementById("progressBar").style.width =
-            Math.round((payload.step / payload.total) * 90) + "%";
+              Math.round((payload.step / payload.total) * 90) + "%";
           } else if (type === "part1_ocr") {
-            // Render Problem + Raw Student Steps immediately!
-            document.getElementById("results").classList.remove("hidden");
-            document.getElementById("problemTypeBadge").textContent = payload.problem_type || "MATH";
-            renderDualMath(document.getElementById("problemContainer"), payload.unsolved_problem_latex);
-
-            currentProblemLatex = payload.unsolved_problem_latex;
+            currentProblemLatex = payload.unsolved_problem_latex || "";
             solutionLoaded = false;
             document.getElementById("workedStepsList").innerHTML = "";
+
+            // Show awaiting state for Part 3 verdict & hint while user reads steps
+            const banner = document.getElementById("statusBanner");
+            banner.className = "card";
+            document.getElementById("statusTitle").textContent = "Checking final answer...";
+            document.getElementById("statusFeedback").textContent = "Awaiting tutor verification...";
+            document.getElementById("hintText").innerHTML =
+              '<span style="color:#b45309; font-style:italic;">Generating personalized tutor hint...</span>';
+
+            document.getElementById("results").classList.remove("hidden");
+            document.getElementById("problemTypeBadge").textContent = payload.problem_type || "MATH";
+            renderDualMath(document.getElementById("problemContainer"), currentProblemLatex);
           } else if (type === "part2_steps") {
-            // Render Step-by-Step Green/Red Badges!
             const stepsList = document.getElementById("stepsList");
             stepsList.innerHTML = "";
             (payload.step_by_step || []).forEach(function (step) {
@@ -176,7 +242,6 @@ document.addEventListener("DOMContentLoaded", function () {
               stepsList.appendChild(row);
             });
           } else if (type === "part3_verdict") {
-            // Render Final Verdict + Hint!
             document.getElementById("progressBar").style.width = "100%";
             const banner = document.getElementById("statusBanner");
             banner.className = "card " + (payload.final_answer_correct ? "banner-ok" : "banner-err");
@@ -189,7 +254,6 @@ document.addEventListener("DOMContentLoaded", function () {
           } else if (type === "error") {
             throw new Error(payload.message);
           }
-
         }
       }
     } catch (err) {
@@ -201,71 +265,4 @@ document.addEventListener("DOMContentLoaded", function () {
       document.getElementById("statusCard").classList.add("hidden");
     }
   });
-
-  function renderReport(data) {
-    const banner = document.getElementById("statusBanner");
-    banner.className = "card " + (data.final_answer_correct ? "banner-ok" : "banner-err");
-    document.getElementById("statusTitle").textContent = data.final_answer_correct
-      ? "Correct Answer!"
-      : "Needs Another Look";
-    document.getElementById("problemTypeBadge").textContent = data.extracted.problem_type;
-    document.getElementById("statusFeedback").textContent = data.overall_feedback;
-
-    // 1. Detected Problem (Rendered + Raw LaTeX)
-    renderDualMath(document.getElementById("problemContainer"), data.extracted.unsolved_problem_latex);
-
-    // 2. Student's Actual Solution Steps (Rendered + Raw LaTeX + Badge)
-    const stepsList = document.getElementById("stepsList");
-    stepsList.innerHTML = "";
-    data.step_by_step.forEach(function (step) {
-      const row = document.createElement("div");
-      row.className = "step-row" + (step.valid ? "" : " invalid");
-
-      const top = document.createElement("div");
-      top.className = "step-top";
-
-      const numLabel = document.createElement("span");
-      numLabel.className = "step-num";
-      numLabel.textContent = "Step " + step.step_number;
-
-      const badge = document.createElement("span");
-      badge.className = "badge " + (step.valid ? "badge-ok" : "badge-bad");
-      badge.textContent = (step.valid ? "✓ " : "✕ ") + step.message;
-
-      top.appendChild(numLabel);
-      top.appendChild(badge);
-
-      const dualBox = document.createElement("div");
-      renderDualMath(dualBox, step.latex);
-
-      row.appendChild(top);
-      row.appendChild(dualBox);
-      stepsList.appendChild(row);
-    });
-
-    // 3. Tutor Hint
-    document.getElementById("hintText").textContent = data.extracted.targeted_hint;
-
-    // 4. Full Worked Solution Steps (Explanation + Rendered Math + Raw LaTeX)
-    const workedList = document.getElementById("workedStepsList");
-    workedList.innerHTML = "";
-    data.extracted.worked_solution.forEach(function (w, idx) {
-      const box = document.createElement("div");
-      box.className = "worked-step";
-
-      const exp = document.createElement("div");
-      exp.className = "worked-step-exp";
-      exp.textContent = "Step " + (idx + 1) + ": " + w.explanation;
-
-      const dualBox = document.createElement("div");
-      renderDualMath(dualBox, w.latex);
-
-      box.appendChild(exp);
-      box.appendChild(dualBox);
-      workedList.appendChild(box);
-    });
-
-    renderDualMath(document.getElementById("finalRefContainer"), data.extracted.reference_solution_latex);
-    document.getElementById("results").classList.remove("hidden");
-  }
 });

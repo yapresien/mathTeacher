@@ -1,29 +1,27 @@
+import asyncio
 import base64
 import io
 import json
 import re
-import asyncio
 from typing import List, Optional
-from PIL import Image
+from PIL import Image, ImageOps, ImageChops
 from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from openai import AsyncOpenAI
 from pydantic import BaseModel
 import sympy as sp
 from latex2sympy2 import latex2sympy
 
-
-from fastapi.staticfiles import StaticFiles
-
 # ==========================================
-# 1. Local Ollama Async Client
+# 1. Configuration (Local Ollama Qwen2.5-VL)
 # ==========================================
 OLLAMA_URL = "http://localhost:11434/v1"
 VLM_MODEL = "qwen2.5vl:7b"
 
 client = AsyncOpenAI(base_url=OLLAMA_URL, api_key="ollama")
-app = FastAPI(title="VCE & AP MathTutor Prototype")
+app = FastAPI(title="MathMentor AI — VCE & AP Calculus Validator")
 
 app.add_middleware(
     CORSMiddleware,
@@ -34,83 +32,98 @@ app.add_middleware(
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
-# ==========================================
-# 2. Data Models
-# ==========================================
-class WorkedStep(BaseModel):
-    explanation: str
-    latex: str
+@app.middleware("http")
+async def no_cache_dev(request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return response
 
-class ExtractedSolution(BaseModel):
-    problem_type: str
-    unsolved_problem_latex: str
-    student_steps_latex: List[str]
-    final_answer_latex: str
-    reference_solution_latex: str
-    targeted_hint: str
-    worked_solution: List[WorkedStep]
-
+# ==========================================
+# 2. Data Schemas
+# ==========================================
 class StepFeedback(BaseModel):
     step_number: int
     latex: str
     valid: bool
     message: str
 
-class StudentReport(BaseModel):
-    curriculum: str
-    extracted: ExtractedSolution
-    step_by_step: List[StepFeedback]
-    final_answer_correct: bool
-    overall_feedback: str
+class WorkedStep(BaseModel):
+    explanation: str
+    latex: str
+
+class WorkedSolutionResponse(BaseModel):
+    worked_solution: List[WorkedStep]
 
 # ==========================================
-# 3. Fast Image Optimization (Cuts VLM Latency 3x-5x)
+# 3. Helpers (XML Tag Extraction & Auto-Crop)
 # ==========================================
-def optimize_image_for_vlm(raw_bytes: bytes, max_dim: int = 1536) -> str:
+def extract_tag(text: str, tag: str, default: str = "") -> str:
+    m = re.search(rf"<{tag}>(.*?)</{tag}>", text, flags=re.DOTALL | re.IGNORECASE)
+    return m.group(1).strip() if m else default
+
+def extract_all_tags(text: str, tag: str) -> List[str]:
+    return [m.strip() for m in re.findall(rf"<{tag}>(.*?)</{tag}>", text, flags=re.DOTALL | re.IGNORECASE) if m.strip()]
+
+def optimize_image_for_vlm(raw_bytes: bytes, max_dim: int = 896) -> str:
     img = Image.open(io.BytesIO(raw_bytes))
-    if img.mode != "RGB":
-        img = img.convert("RGB")
+    img = ImageOps.exif_transpose(img).convert("RGB")
+
+    # Auto-crop empty paper margins around handwriting
+    bg = Image.new("RGB", img.size, img.getpixel((0, 0)))
+    diff = ImageChops.difference(img, bg)
+    bbox = diff.getbbox()
+    if bbox:
+        pad = 30
+        left = max(0, bbox[0] - pad)
+        top = max(0, bbox[1] - pad)
+        right = min(img.width, bbox[2] + pad)
+        bottom = min(img.height, bbox[3] + pad)
+        img = img.crop((left, top, right, bottom))
+
     img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=85)
+    img.save(buf, format="JPEG", quality=82)
     return base64.b64encode(buf.getvalue()).decode("utf-8")
-# ==========================================
-# 4. Vision + Hint + Worked Solution Prompt
-# ==========================================
-SYSTEM_PROMPT = r"""
-You are an encouraging Grade 12 VCE (Mathematical Methods & Specialist) and AP Calculus tutor.
-Analyze the image containing a math problem and a student's handwritten work.
 
-Return ONLY a valid JSON object with these exact keys:
-{
-  "problem_type": "DIFFERENTIATION | INTEGRATION | EQUATION | SIMPLIFICATION | ARITHMETIC",
-  "unsolved_problem_latex": "ONLY the original question in clean LaTeX",
-  "student_steps_latex": ["Line 1 written by student in LaTeX", "Line 2 in LaTeX"],
-  "final_answer_latex": "Student's final answer in LaTeX",
-  "reference_solution_latex": "Exact correct final answer in LaTeX",
-  "targeted_hint": "Short supportive hint pointing to any mistake without giving away the whole solution.",
-  "worked_solution": [
-    {"explanation": "Brief step explanation", "latex": "Clean standalone LaTeX"}
-  ]
-}
+# ==========================================
+# 4. XML-Tagged Prompts (Zero JSON Escaping Issues)
+# ==========================================
+OCR_PROMPT = r"""
+Transcribe the math problem and the student's handwritten lines from the image using ONLY these exact XML tags (no JSON, no markdown):
+
+<type>DIFFERENTIATION</type>
+<problem>ONLY the original question in clean LaTeX</problem>
+<step>First handwritten line in LaTeX</step>
+<step>Second handwritten line in LaTeX</step>
+<final>Student's final answer in LaTeX</final>
+
 Rules:
-- Transcribe what the student ACTUALLY wrote, including any errors.
-- Keep VCE notation (e.g. \log_e(x)) accurate.
-- Standard trigonometric functions must be written as \sin, \cos, \tan. NEVER output \operatorname{cis} or cis unless complex numbers involving the imaginary unit i are explicitly written on the page.
-- Always write fractions with braces: \frac{dy}{dP}, never \frac dydP.
-- Keep worked_solution concise (2-4 clear steps).
-
+- Use one <step>...</step> tag per handwritten line.
+- Transcribe what the student ACTUALLY wrote, including errors.
+- Write trig as \sin, \cos, \tan (never cis unless imaginary i is explicitly written).
+- Always brace fractions: \frac{dy}{dP}.
 """
 
-def safe_json_loads(raw_json_str: str) -> dict:
-    # Escape single backslashes before letters matching JSON control escapes (\f, \t, \r, \b, \a)
-    fixed = re.sub(r'(?<!\\)\\([ftrba][a-zA-Z]+)', r'\\\\\1', raw_json_str)
-    # Escape any remaining invalid single backslashes (e.g. \s in \sin, \c in \cos, \l in \log)
-    fixed = re.sub(r'(?<!\\)\\(?![\\/"bfnrtu])', r'\\\\', fixed)
-    return json.loads(fixed)
+SOLVE_AND_HINT_PROMPT = r"""
+You are a Grade 12 VCE & AP Calculus tutor.
+Given the problem and the student's steps, reply using ONLY these exact XML tags (no JSON):
+
+<answer>Exact correct final answer in LaTeX</answer>
+<hint>One concise, encouraging sentence pointing out any error (or praising their method if right).</hint>
+"""
+
+WORKED_SOLUTION_PROMPT = r"""
+Solve the Grade 12 math problem step-by-step using ONLY these exact XML tags (maximum 4 steps, no JSON):
+
+<worked_step>
+<exp>Short explanation of this step</exp>
+<latex>Clean standalone LaTeX</latex>
+</worked_step>
+"""
 
 # ==========================================
-# 5. SymPy Validation Logic
+# 5. VCE & AP SymPy Validation Engine
 # ==========================================
 x = sp.Symbol("x")
 
@@ -121,7 +134,6 @@ def normalize_latex(s: str) -> str:
     s = re.sub(r"\\mathrm\{d\}([a-zA-Z])", r"d\1", s)
     s = re.sub(r"\+\s*[Cc]\s*$", "", s)
     return s.strip()
-
 
 def parse_sympy(latex_str: str) -> Optional[sp.Basic]:
     try:
@@ -182,7 +194,7 @@ def check_final(student_latex: str, target_latex: str, curriculum: str) -> tuple
         return False, "Check the hint and worked solution below."
 
 # ==========================================
-# 6. Routes (UI + Live Streaming Validation)
+# 6. Endpoints (UI, 3-Chunk Stream & On-Demand Solution)
 # ==========================================
 @app.get("/")
 async def serve_ui():
@@ -200,50 +212,110 @@ async def validate_stream(
             return f"event: {event_type}\ndata: {json.dumps(payload)}\n\n"
 
         try:
-            # Stage 1: Resize & compress image
-            yield sse("status", {"step": 1, "total": 3, "message": "Compressing & optimizing handwriting photo..."})
-            await asyncio.sleep(0.05)
+            # PART 1: Fast Vision OCR -> XML Tags
+            yield sse("status", {"step": 1, "total": 3, "message": "Part 1/3: Transcribing handwriting to LaTeX..."})
             b64_img = await asyncio.to_thread(optimize_image_for_vlm, raw_bytes)
 
-            # Stage 2: Call local Qwen2.5-VL asynchronously
-            yield sse("status", {"step": 2, "total": 3, "message": "Reading handwriting & generating hints with Qwen2.5-VL..."})
-            resp = await client.chat.completions.create(
+            ocr_resp = await client.chat.completions.create(
                 model=VLM_MODEL,
-                temperature=0.1,
-                response_format={"type": "json_object"},
+                temperature=0.0,
+                max_tokens=600,
+                extra_body={"keep_alive": "30m", "options": {"repeat_penalty": 1.15}},
                 messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "system", "content": OCR_PROMPT},
                     {
                         "role": "user",
                         "content": [
                             {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
-                            {"type": "text", "text": f"Curriculum: {curriculum}. Transcribe work, give a hint, and provide a worked solution."}
+                            {"type": "text", "text": "Transcribe the problem and each handwritten line."}
                         ]
                     }
                 ]
             )
-            raw_text = resp.choices[0].message.content.strip()
-            match = re.search(r"\{.*\}", raw_text, flags=re.DOTALL)
-            if not match:
-                raise ValueError("Model returned invalid JSON format.")
-            extracted = ExtractedSolution(**safe_json_loads(match.group(0))) 
+            ocr_raw = ocr_resp.choices[0].message.content or ""
+            ocr_data = {
+                "problem_type": extract_tag(ocr_raw, "type", "SIMPLIFICATION").upper(),
+                "unsolved_problem_latex": extract_tag(ocr_raw, "problem"),
+                "student_steps_latex": extract_all_tags(ocr_raw, "step"),
+                "final_answer_latex": extract_tag(ocr_raw, "final"),
+            }
+            if not ocr_data["final_answer_latex"] and ocr_data["student_steps_latex"]:
+                ocr_data["final_answer_latex"] = ocr_data["student_steps_latex"][-1]
 
-            # Stage 3: SymPy deterministic verification
-            yield sse("status", {"step": 3, "total": 3, "message": "Verifying calculus & algebra steps with SymPy..."})
-            await asyncio.sleep(0.05)
-            steps = evaluate_steps(extracted.student_steps_latex, extracted.problem_type)
-            is_correct, summary = check_final(extracted.final_answer_latex, extracted.reference_solution_latex, curriculum)
+            yield sse("part1_ocr", ocr_data)
 
-            report = StudentReport(
-                curriculum=curriculum.upper(),
-                extracted=extracted,
-                step_by_step=steps,
-                final_answer_correct=is_correct,
-                overall_feedback=summary
+            # PART 2: SymPy Step-by-Step Verification
+            # PART 2: SymPy Step-by-Step Verification
+            yield sse("status", {"step": 2, "total": 3, "message": "Part 2/3: Checking calculus steps with SymPy..."})
+            steps_eval = evaluate_steps(ocr_data["student_steps_latex"], ocr_data["problem_type"])
+            yield sse("part2_steps", {"step_by_step": [s.model_dump() for s in steps_eval]})
+
+            # PART 3: Reference Answer + Targeted Hint (Text-Only)
+            yield sse("status", {"step": 3, "total": 3, "message": "Part 3/3: Verifying final answer & generating tutor hint..."})
+            hint_resp = await client.chat.completions.create(
+                model=VLM_MODEL,
+                temperature=0.1,
+                max_tokens=400,
+                extra_body={"keep_alive": "30m", "options": {"repeat_penalty": 1.15}},
+                messages=[
+                    {"role": "system", "content": SOLVE_AND_HINT_PROMPT},
+                    {
+                        "role": "user",
+                        "content": (
+                            f"Curriculum: {curriculum}\n"
+                            f"Problem: {ocr_data['unsolved_problem_latex']}\n"
+                            f"Student steps: {ocr_data['student_steps_latex']}\n"
+                            f"Student final: {ocr_data['final_answer_latex']}"
+                        )
+                    }
+                ]
             )
-            yield sse("complete", report.model_dump())
+            hint_raw = hint_resp.choices[0].message.content or ""
+            ref_ans = extract_tag(hint_raw, "answer")
+            tutor_hint = extract_tag(hint_raw, "hint", "Check your algebraic and calculus steps carefully.")
+
+            is_correct, summary = check_final(ocr_data["final_answer_latex"], ref_ans, curriculum)
+
+            yield sse("part3_verdict", {
+                "final_answer_correct": is_correct,
+                "overall_feedback": summary,
+                "reference_solution_latex": ref_ans,
+                "targeted_hint": tutor_hint
+            })
 
         except Exception as e:
             yield sse("error", {"message": str(e)})
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    )
+
+@app.post("/worked-solution", response_model=WorkedSolutionResponse)
+async def get_worked_solution(
+    problem_latex: str = Form(...),
+    curriculum: str = Form("VCE")
+):
+    resp = await client.chat.completions.create(
+        model=VLM_MODEL,
+        temperature=0.1,
+        max_tokens=800,
+        extra_body={"keep_alive": "30m", "options": {"repeat_penalty": 1.15}},
+        messages=[
+            {"role": "system", "content": WORKED_SOLUTION_PROMPT},
+            {"role": "user", "content": f"Curriculum: {curriculum}. Problem: {problem_latex}"}
+        ]
+    )
+    raw = resp.choices[0].message.content or ""
+    blocks = extract_all_tags(raw, "worked_step") or extract_all_tags(raw, "step")
+    steps = []
+    for i, b in enumerate(blocks):
+        exp = extract_tag(b, "exp") or extract_tag(b, "explanation") or f"Step {i+1}"
+        ltx = extract_tag(b, "latex") or b
+        if ltx:
+            steps.append(WorkedStep(explanation=exp, latex=ltx))
+
+    if not steps:
+        print("\n=== RAW WORKED SOLUTION OUTPUT ===\n", raw, "\n==================================\n")
+    return WorkedSolutionResponse(worked_solution=steps)
