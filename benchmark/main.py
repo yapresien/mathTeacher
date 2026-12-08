@@ -41,28 +41,16 @@ class GradingReport(BaseModel):
     final_answer_correct: bool
     overall_feedback: str
 
+def safe_json_loads(raw_json_str: str) -> dict:
+    # 1. Escape single backslashes before letters matching JSON control escapes (\f, \t, \r, \b, \a)
+    fixed = re.sub(r'(?<!\\)\\([ftrba][a-zA-Z]+)', r'\\\\\1', raw_json_str)
+    # 2. Escape any remaining invalid single backslashes (e.g. \s in \sin, \c in \cos, \l in \log)
+    fixed = re.sub(r'(?<!\\)\\(?![\\/"bfnrtu])', r'\\\\', fixed)
+    return json.loads(fixed)
+
 # ==========================================
 # 3. Vision Extraction Prompt
 # ==========================================
-SYSTEM_PROMPT = """
-You are an expert Grade 12 VCE (Mathematical Methods & Specialist) and AP Calculus handwriting parser.
-Analyze the uploaded image containing a math problem and a student's handwritten solution.
-
-Return ONLY a valid JSON object with these exact keys:
-{
-  "problem_type": "One of: DIFFERENTIATION, INTEGRATION, EQUATION, SIMPLIFICATION, ARITHMETIC",
-  "unsolved_problem_latex": "ONLY the original question/problem statement in LaTeX (do NOT include the student's answer here)",
-  "student_steps_latex": ["Line 1 written by student in LaTeX", "Line 2 written by student in LaTeX"],
-  "final_answer_latex": "The student's final answer expression in LaTeX",
-  "reference_solution_latex": "The exact correct final answer solved by you in LaTeX"
-}
-
-Strict Rules:
-- Preserve VCE notation accurately: \\log_e(x), \\text{cis}(\\theta), \\frac{dy}{dx}, f'(x).
-- Transcribe what the student ACTUALLY wrote, including any algebraic or sign mistakes. Do NOT auto-correct their work.
-- Keep unsolved_problem_latex strictly limited to the question prompt.
-"""
-
 def extract_from_image(image_bytes: bytes, mime_type: str) -> ExtractedSolution:
     b64 = base64.b64encode(image_bytes).decode("utf-8")
     resp = client.chat.completions.create(
@@ -182,6 +170,7 @@ def grade_final(student_latex: str, target_latex: str, curriculum: str) -> tuple
     except Exception as e:
         return False, f"Comparison error: {str(e)}"
 
+
 # ==========================================
 # 5. FastAPI Endpoint
 # ==========================================
@@ -207,3 +196,123 @@ async def validate_handwriting(
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+OCR_PROMPT = r"""
+Transcribe the math problem and the student's handwritten lines from the image into compact JSON:
+{
+  "problem_type": "DIFFERENTIATION | INTEGRATION | EQUATION | SIMPLIFICATION | ARITHMETIC",
+  "unsolved_problem_latex": "Question in clean LaTeX",
+  "student_steps_latex": ["Line 1 LaTeX", "Line 2 LaTeX"],
+  "final_answer_latex": "Student final answer LaTeX"
+}
+Rules:
+- Transcribe what the student ACTUALLY wrote, including errors.
+- Write trig as \sin, \cos, \tan (never cis unless imaginary i is written).
+- Always brace fractions: \frac{dy}{dP}.
+"""
+
+SOLVE_AND_HINT_PROMPT = r"""
+You are a Grade 12 VCE & AP Calculus tutor.
+Given the problem and the student's transcribed steps in LaTeX, return ONLY compact JSON:
+{
+  "reference_solution_latex": "Exact correct final answer in LaTeX",
+  "targeted_hint": "One concise, encouraging sentence pointing out any error (or praising their method if right)."
+}
+"""
+
+@app.post("/validate-stream")
+async def validate_stream(
+    image: UploadFile = File(...),
+    curriculum: str = Form("VCE")
+):
+    raw_bytes = await image.read()
+
+    async def event_generator():
+        def sse(event_type: str, payload: dict) -> str:
+            return f"event: {event_type}\ndata: {json.dumps(payload)}\n\n"
+
+        try:
+            # -------------------------------------------------
+            # PART 1: Image Optimization + Fast Vision OCR
+            # -------------------------------------------------
+            yield sse("status", {"step": 1, "total": 3, "message": "Part 1/3: Transcribing handwriting to LaTeX..."})
+            b64_img = await asyncio.to_thread(optimize_image_for_vlm, raw_bytes)
+
+            ocr_resp = await client.chat.completions.create(
+                model=VLM_MODEL,
+                temperature=0.0,
+                max_tokens=800,
+                response_format={"type": "json_object"},
+                extra_body={"keep_alive": "30m"},
+                messages=[
+                    {"role": "system", "content": OCR_PROMPT},
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
+                            {"type": "text", "text": "Transcribe the problem and student steps into LaTeX JSON."}
+                        ]
+                    }
+                ]
+            )
+            ocr_match = re.search(r"\{.*\}", ocr_resp.choices[0].message.content, flags=re.DOTALL)
+            ocr_data = safe_json_loads(ocr_match.group(0))
+
+            # Stream Part 1 immediately so the UI renders the problem & student steps right away!
+            yield sse("part1_ocr", ocr_data)
+
+            # -------------------------------------------------
+            # PART 2: SymPy Step-by-Step Verification
+            # -------------------------------------------------
+            yield sse("status", {"step": 2, "total": 3, "message": "Part 2/3: Checking calculus steps with SymPy..."})
+            steps_eval = evaluate_steps(ocr_data.get("student_steps_latex", []), ocr_data.get("problem_type", "SIMPLIFICATION"))
+            yield sse("part2_steps", {"step_by_step": [s.model_dump() for s in steps_eval]})
+
+            # -------------------------------------------------
+            # PART 3: Reference Answer + Targeted Hint (Text-Only, Super Fast)
+            # -------------------------------------------------
+            yield sse("status", {"step": 3, "total": 3, "message": "Part 3/3: Verifying final answer & generating tutor hint..."})
+            hint_resp = await client.chat.completions.create(
+                model=VLM_MODEL,
+                temperature=0.1,
+                max_tokens=600,
+                response_format={"type": "json_object"},
+                extra_body={"keep_alive": "30m"},
+                messages=[
+                    {"role": "system", "content": SOLVE_AND_HINT_PROMPT},
+                    {
+                        "role": "user",
+                        "content": json.dumps({
+                            "curriculum": curriculum,
+                            "problem": ocr_data.get("unsolved_problem_latex"),
+                            "student_steps": ocr_data.get("student_steps_latex"),
+                            "student_final": ocr_data.get("final_answer_latex")
+                        })
+                    }
+                ]
+            )
+            hint_match = re.search(r"\{.*\}", hint_resp.choices[0].message.content, flags=re.DOTALL)
+            hint_data = safe_json_loads(hint_match.group(0))
+
+            is_correct, summary = check_final(
+                ocr_data.get("final_answer_latex", ""),
+                hint_data.get("reference_solution_latex", ""),
+                curriculum
+            )
+
+            yield sse("part3_verdict", {
+                "final_answer_correct": is_correct,
+                "overall_feedback": summary,
+                "reference_solution_latex": hint_data.get("reference_solution_latex", ""),
+                "targeted_hint": hint_data.get("targeted_hint", "")
+            })
+
+        except Exception as e:
+            yield sse("error", {"message": str(e)})
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    )

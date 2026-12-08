@@ -133,17 +133,63 @@ document.addEventListener("DOMContentLoaded", function () {
           const payload = JSON.parse(dataStr);
 
           if (type === "status") {
-            document.getElementById("statusStageText").textContent =
-              "Step " + payload.step + "/" + payload.total + ": " + payload.message;
+            document.getElementById("statusStageText").textContent = payload.message;
             document.getElementById("statusSubtext").textContent = payload.message;
             document.getElementById("progressBar").style.width =
-              Math.round((payload.step / payload.total) * 85) + "%";
-          } else if (type === "complete") {
+            Math.round((payload.step / payload.total) * 90) + "%";
+          } else if (type === "part1_ocr") {
+            // Render Problem + Raw Student Steps immediately!
+            document.getElementById("results").classList.remove("hidden");
+            document.getElementById("problemTypeBadge").textContent = payload.problem_type || "MATH";
+            renderDualMath(document.getElementById("problemContainer"), payload.unsolved_problem_latex);
+
+            currentProblemLatex = payload.unsolved_problem_latex;
+            solutionLoaded = false;
+            document.getElementById("workedStepsList").innerHTML = "";
+          } else if (type === "part2_steps") {
+            // Render Step-by-Step Green/Red Badges!
+            const stepsList = document.getElementById("stepsList");
+            stepsList.innerHTML = "";
+            (payload.step_by_step || []).forEach(function (step) {
+              const row = document.createElement("div");
+              row.className = "step-row" + (step.valid ? "" : " invalid");
+
+              const top = document.createElement("div");
+              top.className = "step-top";
+
+              const numLabel = document.createElement("span");
+              numLabel.className = "step-num";
+              numLabel.textContent = "Step " + step.step_number;
+
+              const badge = document.createElement("span");
+              badge.className = "badge " + (step.valid ? "badge-ok" : "badge-bad");
+              badge.textContent = (step.valid ? "✓ " : "✕ ") + step.message;
+
+              top.appendChild(numLabel);
+              top.appendChild(badge);
+
+              const dualBox = document.createElement("div");
+              renderDualMath(dualBox, step.latex);
+
+              row.appendChild(top);
+              row.appendChild(dualBox);
+              stepsList.appendChild(row);
+            });
+          } else if (type === "part3_verdict") {
+            // Render Final Verdict + Hint!
             document.getElementById("progressBar").style.width = "100%";
-            renderReport(payload);
+            const banner = document.getElementById("statusBanner");
+            banner.className = "card " + (payload.final_answer_correct ? "banner-ok" : "banner-err");
+            document.getElementById("statusTitle").textContent = payload.final_answer_correct
+              ? "Correct Answer!"
+              : "Needs Another Look";
+            document.getElementById("statusFeedback").textContent = payload.overall_feedback;
+            document.getElementById("hintText").textContent = payload.targeted_hint;
+            renderDualMath(document.getElementById("finalRefContainer"), payload.reference_solution_latex);
           } else if (type === "error") {
             throw new Error(payload.message);
           }
+
         }
       }
     } catch (err) {
