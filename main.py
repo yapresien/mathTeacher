@@ -8,7 +8,11 @@ app = FastAPI(title="MathMentor AI — VCE & AP Calculus Platform")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "http://localhost:8000",
+        "http://localhost:3000",       # if you use a separate dev server
+        "https://yapresien.github.io",
+    ],
     allow_methods=["*"],
     allow_headers=["*"],
 )
