@@ -1,0 +1,7 @@
+fastapi==0.165.1
+latex2sympy2==1.9.1
+openai==3.63.0
+pillow==13.0.0
+pix2text==1.1.7
+pydantic==2.14.4
+sympy==1.14.0
