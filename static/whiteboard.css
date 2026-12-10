@@ -63,25 +63,37 @@ body {
 /* ---------- Sheet scroll area ---------- */
 .sheet-scroll {
   flex: 1;
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: auto;
   padding: 10px 16px 40px 70px;
+  text-align: center; 
 }
 .sheet {
+  position: relative;
+  display: inline-block;
   background: #f9f7f2;
   border-radius: 8px;
   box-shadow: 0 4px 20px rgba(0,0,0,0.4);
-  position: relative;
-  margin: 0 auto;
-  max-width: 900px;
 }
+
 .sheet canvas {
   display: block;
   width: 100%;
   height: auto;
   border-radius: 8px;
   touch-action: none;
+}
+
+.sheet #paperCanvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.sheet #boardCanvas {
+  position: relative;
   cursor: crosshair;
+  background: transparent;
 }
 
 /* ---------- Shared button styles ---------- */
