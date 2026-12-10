@@ -17,8 +17,7 @@
   const drawBtn      = document.getElementById('drawBtn');
   const eraseBtn     = document.getElementById('eraseBtn');
   const colorSwatches= document.querySelectorAll('.color-swatch');
-  const sizeSlider   = document.getElementById('sizeSlider');
-  const sizeDisplay  = document.getElementById('sizeDisplay');
+  const sizeButtons  = document.querySelectorAll('.size-btn');
   const undoBtn      = document.getElementById('undoBtn');
   const redoBtn      = document.getElementById('redoBtn');
   const paperSelect  = document.getElementById('paperSelect');
@@ -38,10 +37,10 @@
   let isErasing = false;
   let lastX = 0, lastY = 0;
   let currentColor = '#1e1e2f';
-  let currentSize = 3;
+  let currentSize = 4;               // matches the active "Medium" button
   let paperStyle = 'small-grid';
   let logicalHeight = INITIAL_HEIGHT;
-  let history = [];   // { logicalX, logicalY, logicalW, logicalH, data }
+  let history = [];                  // { logicalX, logicalY, logicalW, logicalH, data }
   let redoStack = [];
   let activePointerId = null;
   let strokeRegion = null;
@@ -312,9 +311,12 @@
     });
   });
 
-  sizeSlider.addEventListener('input', e => {
-    currentSize = parseFloat(e.target.value);
-    sizeDisplay.textContent = currentSize % 1 === 0 ? currentSize : currentSize.toFixed(1);
+  sizeButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      sizeButtons.forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentSize = parseFloat(btn.dataset.size);
+    });
   });
 
   undoBtn.addEventListener('click', undo);
@@ -322,7 +324,6 @@
 
   paperSelect.addEventListener('change', e => {
     paperStyle = e.target.value;
-    // Repaint paper, then restore ink on top (ink was captured before repaint)
     const ink = captureLogical();
     paintPaper();
     if (ink) restoreLogical(ink);
