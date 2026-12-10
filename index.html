@@ -11,13 +11,59 @@
 <body>
   <div class="container">
     <h1>MathMentor AI</h1>
-    <p class="subtitle">VCE (Methods / Specialist) &amp; AP Calculus Handwriting Validator</p>
+    <p class="subtitle">VCE (Mathematical Methods / Specialist) &amp; AP Calculus Practice &amp; Grading</p>
 
-    <!-- Upload Card -->
+    <!-- 1. VCE Methods Practice Question Generator Card -->
+    <div class="card">
+      <div class="banner-top" style="margin-bottom: 12px;">
+        <p class="section-label" style="margin: 0;">VCE Methods Practice Generator</p>
+        <span class="timer-badge">VCAA Units 3 &amp; 4</span>
+      </div>
+
+      <div class="row">
+        <div class="col">
+          <label for="topicSelect">VCE Methods Topic</label>
+          <select id="topicSelect">
+            <option value="Differentiation (Chain, Product & Quotient Rules)">Differentiation (Chain, Product &amp; Quotient)</option>
+            <option value="Antidifferentiation & Definite Integrals">Antidifferentiation &amp; Definite Integrals</option>
+            <option value="Circular Functions & Trig Equations">Circular Functions &amp; Trig Equations</option>
+            <option value="Exponential & Logarithmic Equations">Exponentials &amp; Logarithms (log_e)</option>
+            <option value="Stationary Points, Tangents & Normals">Tangents, Normals &amp; Stationary Points</option>
+            <option value="Continuous Probability Density Functions">Continuous Random Variables (PDFs)</option>
+          </select>
+        </div>
+        <div class="col">
+          <label for="examTypeSelect">Exam Paper Style</label>
+          <select id="examTypeSelect">
+            <option value="Exam 1 (Tech-Free)">Exam 1 (Tech-Free — Exact Values)</option>
+            <option value="Exam 2 (Tech-Active)">Exam 2 (Tech-Active)</option>
+          </select>
+        </div>
+      </div>
+
+      <button id="genQuestionBtn" type="button" class="toggle-btn" style="justify-content: center;">
+        Generate New VCE Practice Question
+      </button>
+
+      <!-- Generated Question Display -->
+      <div id="generatedQuestionBox" class="hidden worked-step" style="margin-top: 14px;">
+        <div class="step-top" style="margin-bottom: 8px;">
+          <span id="genExamBadge" class="badge badge-ok"></span>
+          <span id="genMarksBadge" class="timer-badge"></span>
+        </div>
+        <p id="genQuestionText" style="margin: 0 0 8px 0; font-size: 14px; font-weight: 600; color: #1e293b;"></p>
+        <div id="genQuestionMath"></div>
+        <p style="font-size: 12px; color: #64748b; margin: 10px 0 0 0;">
+          Write your working on paper, upload a photo below, and click <strong>Check My Working</strong>!
+        </p>
+      </div>
+    </div>
+
+    <!-- 2. Upload & Grading Card -->
     <div class="card">
       <div class="row">
         <div class="col">
-          <label for="curriculum">Curriculum</label>
+          <label for="curriculum">Grading Curriculum</label>
           <select id="curriculum">
             <option value="VCE">VCE (Mathematical Methods / Specialist)</option>
             <option value="AP">AP Calculus (AB / BC)</option>
@@ -33,7 +79,7 @@
       <button id="submitBtn" type="button" class="primary-btn">Check My Working</button>
     </div>
 
-    <!-- Live Status Card -->
+    <!-- 3. Live Status Card -->
     <div id="statusCard" class="card hidden">
       <div class="status-header">
         <span id="statusStageText">Initializing...</span>
@@ -45,12 +91,12 @@
       <p id="statusSubtext" class="status-subtext">Connecting to local server...</p>
     </div>
 
-    <!-- Error Card -->
+    <!-- 4. Error Card -->
     <div id="errorCard" class="card banner-err hidden">
       <strong>Error:</strong> <span id="errorMessage"></span>
     </div>
 
-    <!-- Results Section -->
+    <!-- 5. Validation Results Section -->
     <div id="results" class="hidden">
       <div id="statusBanner" class="card">
         <div class="banner-top">
@@ -92,9 +138,5 @@
   </div>
 
   <script src="/static/app.js"></script>
-  <link rel="stylesheet" href="/static/katex/katex.min.css">
-  <link rel="stylesheet" href="/static/styles.css?v=2">
-  <script src="/static/katex/katex.min.js"></script>
-
 </body>
 </html>

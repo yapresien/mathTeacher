@@ -3,10 +3,16 @@ document.addEventListener("DOMContentLoaded", function () {
   const previewImg = document.getElementById("previewImg");
   const submitBtn = document.getElementById("submitBtn");
   const toggleSolBtn = document.getElementById("toggleSolBtn");
+  const genQuestionBtn = document.getElementById("genQuestionBtn");
+
   let timerId = null;
   let currentProblemLatex = "";
+  let activeGroundTruthLatex = "";
   let solutionLoaded = false;
 
+  // ------------------------------------------
+  // 1. Image Preview
+  // ------------------------------------------
   imageInput.addEventListener("change", function () {
     const file = imageInput.files[0];
     if (file) {
@@ -15,7 +21,51 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   });
 
-  // Load Part 4 (Full Worked Solution Steps) on demand with live spinner + timer
+  // ------------------------------------------
+  // 2. VCE Methods Question Generator
+  // ------------------------------------------
+  genQuestionBtn.addEventListener("click", async function () {
+    const qBox = document.getElementById("generatedQuestionBox");
+    genQuestionBtn.disabled = true;
+    const origLabel = genQuestionBtn.textContent;
+
+    const startGen = Date.now();
+    const genTimer = setInterval(function () {
+      const s = ((Date.now() - startGen) / 1000).toFixed(1);
+      genQuestionBtn.textContent = "Generating VCE Methods question... (" + s + "s)";
+    }, 100);
+
+    try {
+      const fd = new FormData();
+      fd.append("topic", document.getElementById("topicSelect").value);
+      fd.append("exam_type", document.getElementById("examTypeSelect").value);
+
+      const res = await fetch("/generate-question", { method: "POST", body: fd });
+      if (!res.ok) throw new Error("Failed to generate question (" + res.status + ")");
+      const qData = await res.json();
+
+      document.getElementById("genExamBadge").textContent = qData.exam_type;
+      document.getElementById("genMarksBadge").textContent =
+        qData.marks + (qData.marks === 1 ? " mark" : " marks");
+      document.getElementById("genQuestionText").textContent = qData.question_text;
+      renderDualMath(document.getElementById("genQuestionMath"), qData.question_latex);
+
+      // Store verified ground truth & force curriculum to VCE
+      activeGroundTruthLatex = qData.exact_answer_latex || "";
+      document.getElementById("curriculum").value = "VCE";
+      qBox.classList.remove("hidden");
+    } catch (err) {
+      alert("Question generator error: " + err.message);
+    } finally {
+      clearInterval(genTimer);
+      genQuestionBtn.disabled = false;
+      genQuestionBtn.textContent = origLabel;
+    }
+  });
+
+  // ------------------------------------------
+  // 3. On-Demand Worked Solution Drawer
+  // ------------------------------------------
   toggleSolBtn.addEventListener("click", async function () {
     const box = document.getElementById("workedSolutionBox");
     const arrow = document.getElementById("solArrow");
@@ -31,7 +81,7 @@ document.addEventListener("DOMContentLoaded", function () {
         '<div class="inline-loader">' +
         '<div class="mini-spinner"></div>' +
         '<span id="solLoaderText">Generating step-by-step worked solution... (0.0s)</span>' +
-        '</div>';
+        "</div>";
 
       const solStart = Date.now();
       const solTimer = setInterval(function () {
@@ -82,6 +132,9 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   });
 
+  // ------------------------------------------
+  // 4. KaTeX + Copyable LaTeX Renderer
+  // ------------------------------------------
   function cleanLatex(rawLatex) {
     let cleaned = String(rawLatex || "").trim();
     while (cleaned.startsWith("$")) cleaned = cleaned.slice(1);
@@ -132,6 +185,46 @@ document.addEventListener("DOMContentLoaded", function () {
     container.appendChild(rawBar);
   }
 
+  function renderMixedText(container, text) {
+    container.innerHTML = "";
+    let raw = String(text || "");
+
+    // Auto-wrap bare inline math expressions (e.g. f(x) = ... or f'(x)) if delimiters are missing
+    if (!raw.includes("\\(") && !raw.includes("$")) {
+      raw = raw.replace(
+        /([a-zA-Z]'?\([a-zA-Z]\)\s*=\s*[^,.;!?]+|[a-zA-Z]'\([a-zA-Z]\)|\\[a-zA-Z]+\{[^}]+\}(?:\([^)]+\))?)/g,
+        function (match) {
+          return "\\(" + match.trim() + "\\)";
+        }
+      );
+    }
+
+    const parts = raw.split(/(\\\(.*?\\\)|\$[^$]+\$)/g);
+
+    parts.forEach(function (part) {
+      if (!part) return;
+      const isInline =
+        (part.startsWith("\\(") && part.endsWith("\\)")) ||
+        (part.startsWith("$") && part.endsWith("$"));
+
+      if (isInline && window.katex) {
+        const latex = part.startsWith("\\(")
+          ? part.slice(2, -2).trim()
+          : part.slice(1, -1).trim();
+        const span = document.createElement("span");
+        try {
+          katex.render(latex, span, { throwOnError: false, displayMode: false });
+          container.appendChild(span);
+          return;
+        } catch (e) {}
+      }
+      container.appendChild(document.createTextNode(part));
+    });
+  }
+
+  // ------------------------------------------
+  // 5. 3-Part Progressive Handwriting Stream
+  // ------------------------------------------
   submitBtn.addEventListener("click", async function () {
     const file = imageInput.files[0];
     if (!file) {
@@ -142,6 +235,9 @@ document.addEventListener("DOMContentLoaded", function () {
     const formData = new FormData();
     formData.append("image", file);
     formData.append("curriculum", document.getElementById("curriculum").value);
+    if (activeGroundTruthLatex) {
+      formData.append("ground_truth_latex", activeGroundTruthLatex);
+    }
 
     submitBtn.disabled = true;
     document.getElementById("statusCard").classList.remove("hidden");
@@ -202,7 +298,6 @@ document.addEventListener("DOMContentLoaded", function () {
             solutionLoaded = false;
             document.getElementById("workedStepsList").innerHTML = "";
 
-            // Show awaiting state for Part 3 verdict & hint while user reads steps
             const banner = document.getElementById("statusBanner");
             banner.className = "card";
             document.getElementById("statusTitle").textContent = "Checking final answer...";
