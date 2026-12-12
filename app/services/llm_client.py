@@ -1,3 +1,4 @@
+import re
 from openai import AsyncOpenAI
 from app.config import (
     OLLAMA_BASE_URL,
@@ -9,6 +10,10 @@ from app.config import (
 
 client = AsyncOpenAI(base_url=OLLAMA_BASE_URL, api_key=OLLAMA_API_KEY)
 
+def _strip_thinking(text: str) -> str:
+    cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
+    cleaned = re.sub(r"<think>.*$", "", cleaned, flags=re.DOTALL)
+    return cleaned.strip()
 
 async def run_vision_prompt(
     system_prompt: str,
@@ -16,7 +21,7 @@ async def run_vision_prompt(
     b64_image: str,
     max_tokens: int = 600,
 ) -> str:
-    """Send a base64-encoded image and prompt to the local Vision-Language Model."""
+    """Send a base64-encoded image to Uni-MuMER / local VLM."""
     response = await client.chat.completions.create(
         model=VLM_MODEL,
         temperature=0.0,
@@ -39,22 +44,22 @@ async def run_vision_prompt(
             },
         ],
     )
-    return response.choices[0].message.content or ""
-
+    return _strip_thinking(response.choices[0].message.content or "")
 
 async def run_text_prompt(
     system_prompt: str,
     user_text: str,
     temperature: float = 0.1,
-    max_tokens: int = 600,
+    max_tokens: int = 1000,
 ) -> str:
-    """Send a text-only prompt to the local reasoning model for hints, solutions, or question generation."""
+    """Send a text-only prompt to Qwen3-14B with thinking disabled for fast XML output."""
     response = await client.chat.completions.create(
         model=REASONING_MODEL,
         temperature=temperature,
         max_tokens=max_tokens,
         extra_body={
             "keep_alive": KEEP_ALIVE_DURATION,
+            "think": False,
             "options": {"repeat_penalty": 1.15},
         },
         messages=[
@@ -62,4 +67,4 @@ async def run_text_prompt(
             {"role": "user", "content": user_text},
         ],
     )
-    return response.choices[0].message.content or ""
+    return _strip_thinking(response.choices[0].message.content or "")

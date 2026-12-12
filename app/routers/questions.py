@@ -25,7 +25,7 @@ async def generate_vce_question(
             system_prompt=QUESTION_GEN_PROMPT,
             user_text=user_prompt,
             temperature=0.7,
-            max_tokens=500,
+            max_tokens=1200,
         )
 
         marks_raw = extract_tag(raw_output, "marks", "3")
@@ -49,4 +49,7 @@ async def generate_vce_question(
             exact_answer_latex=exact_answer_latex,
         )
     except Exception as exc:
+        import traceback
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(exc))
+

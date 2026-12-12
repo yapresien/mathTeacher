@@ -41,7 +41,11 @@ document.addEventListener("DOMContentLoaded", function () {
       fd.append("exam_type", document.getElementById("examTypeSelect").value);
 
       const res = await fetch("/generate-question", { method: "POST", body: fd });
-      if (!res.ok) throw new Error("Failed to generate question (" + res.status + ")");
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.detail || "HTTP " + res.status);
+      }
+
       const qData = await res.json();
 
       document.getElementById("genExamBadge").textContent = qData.exam_type;
