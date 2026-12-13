@@ -3,18 +3,31 @@ import json
 from typing import AsyncGenerator, List, Optional
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
-from app.prompts import OCR_PROMPT, SOLVE_AND_HINT_PROMPT, WORKED_SOLUTION_PROMPT
+from app.prompts import OCR_PROMPT, WORKED_SOLUTION_PROMPT
 from app.schemas import WorkedSolutionResponse, WorkedStep
 from app.services.llm_client import run_text_prompt, run_vision_prompt
-from app.services.math_validator import check_final, evaluate_steps
+from app.services.math_validator import (
+    check_final,
+    evaluate_steps,
+    solve_reference_latex,
+)
 from app.utils.image_ops import optimize_image_for_vlm
 from app.utils.xml_parser import extract_all_tags, extract_tag
 
 router = APIRouter(tags=["Validation"])
 
+GROUNDED_HINT_PROMPT = r"""
+You are an experienced Grade 12 mathematics teacher reviewing a student's work.
+You MUST agree with the SymPy-verified reference answer provided below — never invent a different derivative or answer.
+Wrap every math expression in \( ... \).
+
+Reply using ONLY these exact XML tags:
+<answer>Exact reference answer in LaTeX</answer>
+<hint>1-2 concise sentences naming the exact step number and term where the student diverged (or what they did well if correct).</hint>
+"""
+
 
 def _format_sse(event_type: str, payload: dict) -> str:
-    """Format a dictionary payload as a Server-Sent Events (SSE) message block."""
     return f"event: {event_type}\ndata: {json.dumps(payload)}\n\n"
 
 
@@ -23,18 +36,19 @@ async def validate_stream(
     image: UploadFile = File(...),
     curriculum: str = Form("VCE"),
     ground_truth_latex: Optional[str] = Form(None),
+    ground_truth_problem: Optional[str] = Form(None),
 ) -> StreamingResponse:
-    """Stream 3-stage handwriting OCR, SymPy step verification, and tutor verdict via SSE."""
     raw_bytes = await image.read()
 
     async def event_generator() -> AsyncGenerator[str, None]:
         try:
-            # -------------------------------------------------
-            # PART 1: Image Optimization + Vision OCR -> XML
-            # -------------------------------------------------
             yield _format_sse(
                 "status",
-                {"step": 1, "total": 3, "message": "Part 1/3: Transcribing handwriting to LaTeX..."},
+                {
+                    "step": 1,
+                    "total": 3,
+                    "message": "Part 1/3: Transcribing handwriting to LaTeX...",
+                },
             )
             b64_img = await asyncio.to_thread(optimize_image_for_vlm, raw_bytes)
 
@@ -58,44 +72,65 @@ async def validate_stream(
             }
             yield _format_sse("part1_ocr", ocr_data)
 
-            # -------------------------------------------------
-            # PART 2: Deterministic SymPy Step Verification
-            # -------------------------------------------------
             yield _format_sse(
                 "status",
-                {"step": 2, "total": 3, "message": "Part 2/3: Checking calculus steps with SymPy..."},
+                {
+                    "step": 2,
+                    "total": 3,
+                    "message": "Part 2/3: Checking calculus steps with SymPy...",
+                },
             )
             steps_eval = evaluate_steps(
                 steps=ocr_data["student_steps_latex"],
                 problem_type=ocr_data["problem_type"],
+                problem_latex=ocr_data["unsolved_problem_latex"],
             )
             yield _format_sse(
                 "part2_steps",
                 {"step_by_step": [step.model_dump() for step in steps_eval]},
             )
 
-            # -------------------------------------------------
-            # PART 3: Reference Answer + Targeted Tutor Hint
-            # -------------------------------------------------
             yield _format_sse(
                 "status",
-                {"step": 3, "total": 3, "message": "Part 3/3: Verifying final answer & generating tutor hint..."},
+                {
+                    "step": 3,
+                    "total": 3,
+                    "message": "Part 3/3: Verifying final answer & generating tutor hint...",
+                },
+            )
+
+            gt_ans = (ground_truth_latex or "").strip()
+            gt_prob = (ground_truth_problem or "").strip()
+            ocr_prob = (ocr_data.get("unsolved_problem_latex") or "").strip()
+            same_problem = bool(gt_ans) and (
+                not gt_prob
+                or not ocr_prob
+                or gt_prob.replace(" ", "") == ocr_prob.replace(" ", "")
+            )
+            sympy_ref = solve_reference_latex(
+                ocr_data["unsolved_problem_latex"], ocr_data["problem_type"]
+            )
+            verified_ref = (gt_ans if same_problem else "") or sympy_ref or ""
+
+            step_summary = "; ".join(
+                f"Step {s.step_number} ({s.latex}): {'OK' if s.valid else 'MISMATCH'} - {s.message}"
+                for s in steps_eval
             )
             hint_prompt_input = (
                 f"Curriculum: {curriculum}\n"
                 f"Problem: {ocr_data['unsolved_problem_latex']}\n"
-                f"Student steps: {ocr_data['student_steps_latex']}\n"
+                f"SymPy-verified reference answer: {verified_ref or 'solve accurately'}\n"
+                f"Step checks: {step_summary}\n"
                 f"Student final: {ocr_data['final_answer_latex']}"
             )
             hint_raw = await run_text_prompt(
-                system_prompt=SOLVE_AND_HINT_PROMPT,
+                system_prompt=GROUNDED_HINT_PROMPT,
                 user_text=hint_prompt_input,
                 temperature=0.1,
                 max_tokens=400,
             )
 
-            # Prefer verified ground_truth_latex from Question Generator if supplied
-            ref_ans = (ground_truth_latex or "").strip() or extract_tag(hint_raw, "answer")
+            ref_ans = verified_ref or extract_tag(hint_raw, "answer")
             tutor_hint = extract_tag(
                 hint_raw, "hint", "Check your algebraic and calculus steps carefully."
             )
@@ -131,7 +166,6 @@ async def get_worked_solution(
     problem_latex: str = Form(...),
     curriculum: str = Form("VCE"),
 ) -> WorkedSolutionResponse:
-    """Generate a step-by-step worked solution on demand."""
     try:
         raw_output = await run_text_prompt(
             system_prompt=WORKED_SOLUTION_PROMPT,

@@ -1,18 +1,40 @@
 document.addEventListener("DOMContentLoaded", function () {
+  const { cleanLatex, renderMixedText, renderDualMath } = window.MathUI;
   const imageInput = document.getElementById("imageInput");
   const previewImg = document.getElementById("previewImg");
   const submitBtn = document.getElementById("submitBtn");
   const toggleSolBtn = document.getElementById("toggleSolBtn");
   const genQuestionBtn = document.getElementById("genQuestionBtn");
+  const boardSelect = document.getElementById("boardSelect");
+  const examTypeSelect = document.getElementById("examTypeSelect");
+  const genDiagramImg = document.getElementById("genQuestionDiagram");
+
+  const BOARD_TIERS = {
+    VCE: ["Exam 1 (Tech-Free)", "Exam 2 (Tech-Active)"],
+    CBSE: ["1-Mark MCQ", "2-Mark VSA", "3-Mark SA", "5-Mark Long Answer"],
+    AP: ["MCQ (No Calculator)", "FRQ (Calculator Active)"],
+  };
 
   let timerId = null;
   let currentProblemLatex = "";
   let activeGroundTruthLatex = "";
+  let currentGeneratedProblemLatex = "";
   let solutionLoaded = false;
 
-  // ------------------------------------------
-  // 1. Image Preview
-  // ------------------------------------------
+  function syncExamTiers() {
+    const tiers = BOARD_TIERS[boardSelect.value] || BOARD_TIERS.VCE;
+    examTypeSelect.innerHTML = "";
+    tiers.forEach(function (tier) {
+      const opt = document.createElement("option");
+      opt.value = tier;
+      opt.textContent = tier;
+      examTypeSelect.appendChild(opt);
+    });
+  }
+
+  boardSelect.addEventListener("change", syncExamTiers);
+  syncExamTiers();
+
   imageInput.addEventListener("change", function () {
     const file = imageInput.files[0];
     if (file) {
@@ -21,9 +43,6 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   });
 
-  // ------------------------------------------
-  // 2. VCE Methods Question Generator
-  // ------------------------------------------
   genQuestionBtn.addEventListener("click", async function () {
     const qBox = document.getElementById("generatedQuestionBox");
     genQuestionBtn.disabled = true;
@@ -32,31 +51,52 @@ document.addEventListener("DOMContentLoaded", function () {
     const startGen = Date.now();
     const genTimer = setInterval(function () {
       const s = ((Date.now() - startGen) / 1000).toFixed(1);
-      genQuestionBtn.textContent = "Generating VCE Methods question... (" + s + "s)";
+      genQuestionBtn.textContent = "Generating practice question... (" + s + "s)";
     }, 100);
 
     try {
+      const selectedBoard = boardSelect.value;
       const fd = new FormData();
+      fd.append("board", selectedBoard);
       fd.append("topic", document.getElementById("topicSelect").value);
-      fd.append("exam_type", document.getElementById("examTypeSelect").value);
+      fd.append("exam_type", examTypeSelect.value);
 
       const res = await fetch("/generate-question", { method: "POST", body: fd });
       if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
+        const errBody = await res.json().catch(function () {
+          return {};
+        });
         throw new Error(errBody.detail || "HTTP " + res.status);
       }
-
       const qData = await res.json();
 
-      document.getElementById("genExamBadge").textContent = qData.exam_type;
+      document.getElementById("genExamBadge").textContent =
+        (qData.board || selectedBoard) + " · " + qData.exam_type;
       document.getElementById("genMarksBadge").textContent =
         qData.marks + (qData.marks === 1 ? " mark" : " marks");
-      document.getElementById("genQuestionText").textContent = qData.question_text;
-      renderDualMath(document.getElementById("genQuestionMath"), qData.question_latex);
+      renderMixedText(document.getElementById("genQuestionText"), qData.question_text);
+      const mathEl = document.getElementById("genQuestionMath");
+      const normText = cleanLatex(qData.question_text).replace(/\s+/g, "");
+      const normExpr = cleanLatex(qData.question_latex).replace(/\s+/g, "");
+      if (normExpr && normText.includes(normExpr)) {
+        mathEl.innerHTML = "";
+        mathEl.classList.add("hidden");
+      } else {
+        mathEl.classList.remove("hidden");
+        renderDualMath(mathEl, qData.question_latex);
+      }
 
-      // Store verified ground truth & force curriculum to VCE
+      if (qData.diagram_path) {
+        genDiagramImg.src = qData.diagram_path;
+        genDiagramImg.classList.remove("hidden");
+      } else {
+        genDiagramImg.removeAttribute("src");
+        genDiagramImg.classList.add("hidden");
+      }
+
       activeGroundTruthLatex = qData.exact_answer_latex || "";
-      document.getElementById("curriculum").value = "VCE";
+      currentGeneratedProblemLatex = qData.question_latex || "";
+      document.getElementById("curriculum").value = qData.board || selectedBoard;
       qBox.classList.remove("hidden");
     } catch (err) {
       alert("Question generator error: " + err.message);
@@ -67,9 +107,6 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   });
 
-  // ------------------------------------------
-  // 3. On-Demand Worked Solution Drawer
-  // ------------------------------------------
   toggleSolBtn.addEventListener("click", async function () {
     const box = document.getElementById("workedSolutionBox");
     const arrow = document.getElementById("solArrow");
@@ -136,99 +173,16 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   });
 
-  // ------------------------------------------
-  // 4. KaTeX + Copyable LaTeX Renderer
-  // ------------------------------------------
-  function cleanLatex(rawLatex) {
-    let cleaned = String(rawLatex || "").trim();
-    while (cleaned.startsWith("$")) cleaned = cleaned.slice(1);
-    while (cleaned.endsWith("$")) cleaned = cleaned.slice(0, -1);
-    cleaned = cleaned.replace(/\t/g, "\\t").replace(/\f/g, "\\f").replace(/\r/g, "\\r");
-    return cleaned.trim();
-  }
 
-  function renderDualMath(container, rawLatex) {
-    container.innerHTML = "";
-    const cleaned = cleanLatex(rawLatex);
+  
 
-    const mathView = document.createElement("div");
-    mathView.className = "math-view";
 
-    if (window.katex) {
-      try {
-        katex.render(cleaned, mathView, { throwOnError: false, displayMode: true });
-      } catch (e) {
-        mathView.textContent = cleaned;
-      }
-    } else {
-      mathView.textContent = cleaned;
-    }
 
-    const rawBar = document.createElement("div");
-    rawBar.className = "latex-raw-bar";
+  
 
-    const codeSpan = document.createElement("code");
-    codeSpan.textContent = "LaTeX: " + cleaned;
+  
 
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "copy-btn";
-    copyBtn.textContent = "Copy";
-    copyBtn.addEventListener("click", function () {
-      navigator.clipboard.writeText(cleaned);
-      copyBtn.textContent = "Copied!";
-      setTimeout(function () {
-        copyBtn.textContent = "Copy";
-      }, 1200);
-    });
 
-    rawBar.appendChild(codeSpan);
-    rawBar.appendChild(copyBtn);
-
-    container.appendChild(mathView);
-    container.appendChild(rawBar);
-  }
-
-  function renderMixedText(container, text) {
-    container.innerHTML = "";
-    let raw = String(text || "");
-
-    // Auto-wrap bare inline math expressions (e.g. f(x) = ... or f'(x)) if delimiters are missing
-    if (!raw.includes("\\(") && !raw.includes("$")) {
-      raw = raw.replace(
-        /([a-zA-Z]'?\([a-zA-Z]\)\s*=\s*[^,.;!?]+|[a-zA-Z]'\([a-zA-Z]\)|\\[a-zA-Z]+\{[^}]+\}(?:\([^)]+\))?)/g,
-        function (match) {
-          return "\\(" + match.trim() + "\\)";
-        }
-      );
-    }
-
-    const parts = raw.split(/(\\\(.*?\\\)|\$[^$]+\$)/g);
-
-    parts.forEach(function (part) {
-      if (!part) return;
-      const isInline =
-        (part.startsWith("\\(") && part.endsWith("\\)")) ||
-        (part.startsWith("$") && part.endsWith("$"));
-
-      if (isInline && window.katex) {
-        const latex = part.startsWith("\\(")
-          ? part.slice(2, -2).trim()
-          : part.slice(1, -1).trim();
-        const span = document.createElement("span");
-        try {
-          katex.render(latex, span, { throwOnError: false, displayMode: false });
-          container.appendChild(span);
-          return;
-        } catch (e) {}
-      }
-      container.appendChild(document.createTextNode(part));
-    });
-  }
-
-  // ------------------------------------------
-  // 5. 3-Part Progressive Handwriting Stream
-  // ------------------------------------------
   submitBtn.addEventListener("click", async function () {
     const file = imageInput.files[0];
     if (!file) {
@@ -239,8 +193,10 @@ document.addEventListener("DOMContentLoaded", function () {
     const formData = new FormData();
     formData.append("image", file);
     formData.append("curriculum", document.getElementById("curriculum").value);
-    if (activeGroundTruthLatex) {
+    const genBox = document.getElementById("generatedQuestionBox");
+    if (activeGroundTruthLatex && genBox && !genBox.classList.contains("hidden")) {
       formData.append("ground_truth_latex", activeGroundTruthLatex);
+      formData.append("ground_truth_problem", currentGeneratedProblemLatex || "");
     }
 
     submitBtn.disabled = true;
@@ -254,6 +210,7 @@ document.addEventListener("DOMContentLoaded", function () {
     document.getElementById("statusSubtext").textContent = "Waiting for backend response...";
 
     const startMs = Date.now();
+
     const timerEl = document.getElementById("elapsedTimer");
     timerEl.textContent = "0.0s";
     if (timerId) clearInterval(timerId);
@@ -261,25 +218,20 @@ document.addEventListener("DOMContentLoaded", function () {
       const s = ((Date.now() - startMs) / 1000).toFixed(1);
       timerEl.textContent = s + "s";
     }, 100);
-
     try {
       const response = await fetch("/validate-stream", { method: "POST", body: formData });
       if (!response.ok) {
         throw new Error("HTTP " + response.status + ": " + (await response.text()));
       }
-
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
-
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-
         const blocks = buffer.split("\n\n");
         buffer = blocks.pop();
-
         for (const block of blocks) {
           const lines = block.split("\n");
           let type = "";
@@ -289,9 +241,7 @@ document.addEventListener("DOMContentLoaded", function () {
             if (line.startsWith("data: ")) dataStr = line.slice(6).trim();
           }
           if (!type || !dataStr) continue;
-
           const payload = JSON.parse(dataStr);
-
           if (type === "status") {
             document.getElementById("statusStageText").textContent = payload.message;
             document.getElementById("statusSubtext").textContent = payload.message;
@@ -301,14 +251,12 @@ document.addEventListener("DOMContentLoaded", function () {
             currentProblemLatex = payload.unsolved_problem_latex || "";
             solutionLoaded = false;
             document.getElementById("workedStepsList").innerHTML = "";
-
             const banner = document.getElementById("statusBanner");
             banner.className = "card";
             document.getElementById("statusTitle").textContent = "Checking final answer...";
             document.getElementById("statusFeedback").textContent = "Awaiting tutor verification...";
             document.getElementById("hintText").innerHTML =
-              '<span style="color:#b45309; font-style:italic;">Generating personalized tutor hint...</span>';
-
+              'Generating personalized tutor hint...';
             document.getElementById("results").classList.remove("hidden");
             document.getElementById("problemTypeBadge").textContent = payload.problem_type || "MATH";
             renderDualMath(document.getElementById("problemContainer"), currentProblemLatex);
@@ -318,24 +266,18 @@ document.addEventListener("DOMContentLoaded", function () {
             (payload.step_by_step || []).forEach(function (step) {
               const row = document.createElement("div");
               row.className = "step-row" + (step.valid ? "" : " invalid");
-
               const top = document.createElement("div");
               top.className = "step-top";
-
               const numLabel = document.createElement("span");
               numLabel.className = "step-num";
               numLabel.textContent = "Step " + step.step_number;
-
               const badge = document.createElement("span");
               badge.className = "badge " + (step.valid ? "badge-ok" : "badge-bad");
               badge.textContent = (step.valid ? "✓ " : "✕ ") + step.message;
-
               top.appendChild(numLabel);
               top.appendChild(badge);
-
               const dualBox = document.createElement("div");
               renderDualMath(dualBox, step.latex);
-
               row.appendChild(top);
               row.appendChild(dualBox);
               stepsList.appendChild(row);

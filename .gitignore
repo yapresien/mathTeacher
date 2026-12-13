@@ -1,13 +1,18 @@
-__pycache__/main.cpython-312.pyc
-__pycache__/main.cpython-312.pyc
-app/routers/__pycache__/questions.cpython-312.pyc
-app/routers/__pycache__/validation.cpython-312.pyc
-app/services/__pycache__/llm_client.cpython-312.pyc
-app/services/__pycache__/math_validator.cpython-312.pyc
-app/utils/__pycache__/image_ops.cpython-312.pyc
-app/utils/__pycache__/xml_parser.cpython-312.pyc
-__pycache__/main.cpython-312.pyc
-app/__pycache__/config.cpython-312.pyc
-app/__pycache__/prompts.cpython-312.pyc
-app/__pycache__/schemas.cpython-312.pyc
-__pycache__/main.cpython-312.pyc
+# Python caches & environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Unsloth & ML build artifacts
+unsloth_compiled_cache/
+training/outputs/
+training/models/
+*.gguf
+*.safetensors
+
+# Local textbook inputs & derived datasets/crops
+training/books_input/
+training/data/
+static/diagrams/

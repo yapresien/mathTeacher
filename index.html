@@ -3,55 +3,67 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MathMentor AI — VCE & AP Calculus Tutor</title>
+  <title>MathMentor AI — VCE, CBSE &amp; AP Calculus Tutor</title>
   <link rel="stylesheet" href="/static/katex/katex.min.css">
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/styles.css?v=9">
   <script src="/static/katex/katex.min.js"></script>
 </head>
 <body>
   <div class="container">
     <h1>MathMentor AI</h1>
-    <p class="subtitle">VCE (Mathematical Methods / Specialist) &amp; AP Calculus Practice &amp; Grading</p>
+    <p class="subtitle">VCE (VCAA), CBSE Class 12 &amp; AP Calculus Practice &amp; Grading</p>
 
-    <!-- 1. VCE Methods Practice Question Generator Card -->
     <div class="card">
       <div class="banner-top" style="margin-bottom: 12px;">
-        <p class="section-label" style="margin: 0;">VCE Methods Practice Generator</p>
-        <span class="timer-badge">VCAA Units 3 &amp; 4</span>
+        <p class="section-label" style="margin: 0;">Syllabus Practice Generator</p>
+        <span class="timer-badge">VCE · CBSE · AP</span>
       </div>
 
       <div class="row">
         <div class="col">
-          <label for="topicSelect">VCE Methods Topic</label>
+          <label for="boardSelect">Board / Syllabus</label>
+          <select id="boardSelect">
+            <option value="VCE">VCE (VCAA)</option>
+            <option value="CBSE">CBSE (Class 12)</option>
+            <option value="AP">AP Calculus (AB / BC)</option>
+          </select>
+        </div>
+        <div class="col">
+          <label for="topicSelect">Topic</label>
           <select id="topicSelect">
             <option value="Differentiation (Chain, Product & Quotient Rules)">Differentiation (Chain, Product &amp; Quotient)</option>
+            <option value="Stationary Points, Tangents & Normals">Stationary Points, Tangents &amp; Normals</option>
             <option value="Antidifferentiation & Definite Integrals">Antidifferentiation &amp; Definite Integrals</option>
             <option value="Circular Functions & Trig Equations">Circular Functions &amp; Trig Equations</option>
-            <option value="Exponential & Logarithmic Equations">Exponentials &amp; Logarithms (log_e)</option>
-            <option value="Stationary Points, Tangents & Normals">Tangents, Normals &amp; Stationary Points</option>
+            <option value="Exponential & Logarithmic Equations">Exponentials &amp; Logarithms</option>
             <option value="Continuous Probability Density Functions">Continuous Random Variables (PDFs)</option>
           </select>
         </div>
         <div class="col">
           <label for="examTypeSelect">Exam Paper Style</label>
           <select id="examTypeSelect">
-            <option value="Exam 1 (Tech-Free)">Exam 1 (Tech-Free — Exact Values)</option>
+            <option value="Exam 1 (Tech-Free)">Exam 1 (Tech-Free)</option>
             <option value="Exam 2 (Tech-Active)">Exam 2 (Tech-Active)</option>
           </select>
         </div>
       </div>
 
       <button id="genQuestionBtn" type="button" class="toggle-btn" style="justify-content: center;">
-        Generate New VCE Practice Question
+        Generate New Practice Question
       </button>
 
-      <!-- Generated Question Display -->
       <div id="generatedQuestionBox" class="hidden worked-step" style="margin-top: 14px;">
         <div class="step-top" style="margin-bottom: 8px;">
           <span id="genExamBadge" class="badge badge-ok"></span>
           <span id="genMarksBadge" class="timer-badge"></span>
         </div>
         <p id="genQuestionText" style="margin: 0 0 8px 0; font-size: 14px; font-weight: 600; color: #1e293b;"></p>
+        <img
+          id="genQuestionDiagram"
+          class="hidden"
+          alt="Question graph diagram"
+          style="max-width: 100%; max-height: 280px; display: block; margin: 10px auto; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff;"
+        />
         <div id="genQuestionMath"></div>
         <p style="font-size: 12px; color: #64748b; margin: 10px 0 0 0;">
           Write your working on paper, upload a photo below, and click <strong>Check My Working</strong>!
@@ -59,13 +71,13 @@
       </div>
     </div>
 
-    <!-- 2. Upload & Grading Card -->
     <div class="card">
       <div class="row">
         <div class="col">
           <label for="curriculum">Grading Curriculum</label>
           <select id="curriculum">
             <option value="VCE">VCE (Mathematical Methods / Specialist)</option>
+            <option value="CBSE">CBSE (Class 12)</option>
             <option value="AP">AP Calculus (AB / BC)</option>
           </select>
         </div>
@@ -79,7 +91,6 @@
       <button id="submitBtn" type="button" class="primary-btn">Check My Working</button>
     </div>
 
-    <!-- 3. Live Status Card -->
     <div id="statusCard" class="card hidden">
       <div class="status-header">
         <span id="statusStageText">Initializing...</span>
@@ -91,12 +102,10 @@
       <p id="statusSubtext" class="status-subtext">Connecting to local server...</p>
     </div>
 
-    <!-- 4. Error Card -->
     <div id="errorCard" class="card banner-err hidden">
       <strong>Error:</strong> <span id="errorMessage"></span>
     </div>
 
-    <!-- 5. Validation Results Section -->
     <div id="results" class="hidden">
       <div id="statusBanner" class="card">
         <div class="banner-top">
@@ -137,6 +146,7 @@
     </div>
   </div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/math-ui.js?v=11"></script>
+  <script src="/static/app.js?v=11"></script>
 </body>
 </html>

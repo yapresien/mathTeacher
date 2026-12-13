@@ -343,3 +343,27 @@ button.primary-btn:disabled {
     transform: rotate(360deg);
   }
 }
+
+/* Question statement & inline/display KaTeX alignment */
+#genQuestionText,
+.q-text {
+  font-size: 16px;
+  line-height: 1.75;
+  color: #1e293b;
+}
+
+#genQuestionText .katex,
+.q-text .katex {
+  font-size: 1.12em;
+  padding: 0 0.12em;
+}
+
+.math-view .katex-display {
+  text-align: left;
+  margin: 0.6em 0 0.2em;
+}
+
+.math-view .katex-display > .katex {
+  text-align: left;
+  font-size: 1.2em;
+}

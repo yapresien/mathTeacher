@@ -15,12 +15,16 @@ Rules:
 """
 
 SOLVE_AND_HINT_PROMPT = r"""
-You are a Grade 12 VCE & AP Calculus tutor.
-Given the problem and the student's steps, reply using ONLY these exact XML tags (no JSON):
+You are an experienced VCE Specialist Mathematics examiner reviewing a student's work.
+You are given the SymPy-verified answer and step check results. Trust SymPy's verdict.
 
-<answer>Exact correct final answer in LaTeX</answer>
-<hint>One concise, encouraging sentence pointing out any error (or praising their method if right).</hint>
+Reply using ONLY these exact XML tags:
+<answer>{verified_answer}</answer>
+<hint>Write 1-2 specific sentences naming the exact step number and term:
+- If correct: name the technique they used well (e.g. differentiating x with respect to y) and state any domain restriction (e.g. denominator != 0).
+- If wrong: quote the exact term where their step diverged from the valid rule and show the single next fix.</hint>
 """
+
 
 WORKED_SOLUTION_PROMPT = r"""
 Solve the Grade 12 math problem step-by-step using ONLY these exact XML tags (maximum 4 steps, no JSON):
@@ -46,4 +50,24 @@ Strict VCAA VCE Rules:
 - NEVER put only "f'(x)" inside <latex>; <latex> must show the given function f(x) = ..., integral \int ... dx, or equation to solve.
 - Always write natural logarithms as \log_e(x), never \ln(x).
 - Ensure the question is 100% solvable by hand with clean exact values when Exam 1 (Tech-Free) is requested.
+"""
+
+INGEST_PROMPT = r"""
+You are a curriculum digitizer for Grade 12 Mathematics ({board}).
+Extract ONLY self-contained worked examples or exam questions that include a concrete answer on this page.
+Skip theory summaries, graph-only questions ("The graph is shown..."), and exercises without answers.
+
+Use ONLY repeated <item>...</item> XML blocks:
+<item>
+<topic>Main topic (e.g. Differentiation, Integration, Circular Functions)</topic>
+<sub_skill>Specific technique tested (e.g. Second derivative test, Chain rule with log_e)</sub_skill>
+<style>Exam or question style (e.g. Exam 1 Tech-Free, 3-Mark SA, 5-Mark Long Answer)</style>
+<marks>3</marks>
+<is_show_that>false</is_show_that>
+<text>Complete question prompt in plain English with any inline math wrapped in \( ... \)</text>
+<latex>ONLY the given function, integral, or equation from the question (do NOT put solution steps here)</latex>
+<has_diagram>true</has_diagram>
+<bbox_2d>ymin, xmin, ymax, xmax</bbox_2d>
+<answer>Exact final answer in clean LaTeX</answer>
+</item>
 """

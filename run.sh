@@ -1,0 +1,1 @@
+VLM_MODEL="qwen2.5vl:7b" REASONING_MODEL="mathmentor-vce:8b" uvicorn main:app --reload --port 8080
