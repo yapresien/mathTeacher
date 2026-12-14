@@ -16,3 +16,5 @@ training/models/
 training/books_input/
 training/data/
 static/diagrams/
+training/inputs/
+training/artifacts/

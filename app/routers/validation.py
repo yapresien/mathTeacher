@@ -9,6 +9,7 @@ from app.services.llm_client import run_text_prompt, run_vision_prompt
 from app.services.math_validator import (
     check_final,
     evaluate_steps,
+    normalize_latex,
     solve_reference_latex,
 )
 from app.utils.image_ops import optimize_image_for_vlm
@@ -23,13 +24,18 @@ Wrap every math expression in \( ... \).
 
 Reply using ONLY these exact XML tags:
 <answer>Exact reference answer in LaTeX</answer>
-<hint>1-2 concise sentences naming the exact step number and term where the student diverged (or what they did well if correct).</hint>
+<hint>Write 1-2 natural teacher sentences (never copy raw debug strings like 'OK - Notation step'). If correct, praise the specific rule used; if incorrect, name the exact step and term to fix.</hint>
 """
 
 
 def _format_sse(event_type: str, payload: dict) -> str:
     return f"event: {event_type}\ndata: {json.dumps(payload)}\n\n"
 
+
+def _same_expr_text(a: str, b: str) -> bool:
+    na = normalize_latex(a).replace(" ", "")
+    nb = normalize_latex(b).replace(" ", "")
+    return bool(na and nb and na == nb)
 
 @router.post("/validate-stream")
 async def validate_stream(
@@ -63,6 +69,8 @@ async def validate_stream(
             final_answer = extract_tag(ocr_raw, "final")
             if not final_answer and student_steps:
                 final_answer = student_steps[-1]
+            elif final_answer and student_steps and not _same_expr_text(student_steps[-1], final_answer):
+                student_steps.append(final_answer)
 
             ocr_data = {
                 "problem_type": extract_tag(ocr_raw, "type", "SIMPLIFICATION").upper(),

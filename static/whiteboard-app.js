@@ -55,6 +55,8 @@
     try {
       const fd = new FormData();
       fd.append("topic", document.getElementById("topicSelect").value);
+      const trackEl = document.getElementById("trackSelect");
+      if (trackEl) fd.append("track", trackEl.value);
       fd.append("exam_type", document.getElementById("examTypeSelect").value);
 
       const res = await fetch("/generate-question", { method: "POST", body: fd });
@@ -116,10 +118,12 @@
     formData.append("image", blob, "work.jpg");
     formData.append("curriculum", document.getElementById("curriculum").value);
 
-    const genBox = document.getElementById("generatedQuestionBox");
+    const genBox = document.getElementById("generatedQuestionBox") || document.getElementById("questionBox") || document.querySelector(".question-box");
     if (genBox && !genBox.classList.contains("hidden")) {
-      if (currentGeneratedProblemLatex) {
-        formData.append("ground_truth_problem", currentGeneratedProblemLatex);
+      const promptText = (document.getElementById("genQuestionText")?.textContent || "").trim();
+      const lockedProblem = currentGeneratedProblemLatex || promptText;
+      if (lockedProblem) {
+        formData.append("ground_truth_problem", lockedProblem);
       }
       if (activeGroundTruthLatex) {
         formData.append("ground_truth_latex", activeGroundTruthLatex);

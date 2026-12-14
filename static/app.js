@@ -59,6 +59,8 @@ document.addEventListener("DOMContentLoaded", function () {
       const fd = new FormData();
       fd.append("board", selectedBoard);
       fd.append("topic", document.getElementById("topicSelect").value);
+      const trackEl = document.getElementById("trackSelect");
+      if (trackEl) fd.append("track", trackEl.value);
       fd.append("exam_type", examTypeSelect.value);
 
       const res = await fetch("/generate-question", { method: "POST", body: fd });

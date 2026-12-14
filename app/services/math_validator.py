@@ -10,6 +10,7 @@ def normalize_latex(raw_latex: str) -> str:
     """Normalize VCE, CBSE, and AP Calculus LaTeX notations into SymPy-compatible forms."""
     cleaned = re.sub(r"\\\(|\\\)|\\\[|\\\]|\$\$|\$", "", raw_latex or "")
     cleaned = cleaned.replace(r"\left", "").replace(r"\right", "")
+    cleaned = re.sub(r"\\log_\{?e\}?\s*([a-zA-Z0-9]+)", r"\\ln(\1)", cleaned)
     cleaned = re.sub(r"\\log_\{?e\}?", r"\\ln", cleaned)
     cleaned = re.sub(
         r"\\(?:text|operatorname)\{cis\}\(([^)]+)\)",
@@ -18,6 +19,9 @@ def normalize_latex(raw_latex: str) -> str:
     )
     cleaned = re.sub(r"\\mathrm\{d\}([a-zA-Z])", r"d\1", cleaned)
     cleaned = re.sub(r"\+\s*[Cc]\s*$", "", cleaned)
+    # Prevent latex2sympy from treating e^{2x}(...) or )(...) as a function call
+    cleaned = re.sub(r"(\^[0-9a-zA-Z\{\}]+)\s*\(", r"\1*(", cleaned)
+    cleaned = re.sub(r"\)\s*\(", r")*(", cleaned)
     return cleaned.strip()
 
 def parse_sympy(latex_str: str) -> Optional[sp.Basic]:
