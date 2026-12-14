@@ -1,14 +1,9 @@
-from fastapi.testclient import TestClient
 import pytest
-from main import app
 from training.topics import differentiation as diff_topic
-
-client = TestClient(app)
-
 
 @pytest.mark.live
 @pytest.mark.parametrize("track", ["METHODS", "SPECIALIST"])
-def test_live_endpoint_respects_track_and_nonempty_latex(track):
+def test_live_endpoint_respects_track_and_nonempty_latex(client, track):
     resp = client.post(
         "/generate-question",
         data={
