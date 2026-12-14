@@ -1,58 +1,35 @@
 import json
-import os
+from pathlib import Path
 import random
-import re
 from typing import Dict, List
 
-BANK_PATH = os.getenv("SYLLABUS_BANK_PATH", "training/data/syllabus_bank.jsonl")
-
-
-def _extract_keywords(topic: str) -> List[str]:
-    words = [w for w in re.findall(r"[a-zA-Z]{4,}", topic.lower()) if w not in {"rules", "with", "from", "and"}]
-    return words or [topic.lower().strip()]
-
-
 def load_exemplars(
-    board: str,
-    topic: str,
+    board: str = "VCE",
+    topic: str = "Differentiation",
     exam_type: str = "",
-    limit: int = 3,
+    limit: int = 8,
 ) -> List[Dict]:
-    """Retrieve matching book/exam questions from syllabus_bank.jsonl."""
-    if not os.path.exists(BANK_PATH):
-        return []
-
-    board_upper = board.upper()
-    keywords = _extract_keywords(topic)
-    board_rows: List[Dict] = []
-    topic_matches: List[Dict] = []
-
-    with open(BANK_PATH, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                item = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-
-            if item.get("board", "").upper() != board_upper:
-                continue
-            board_rows.append(item)
-
-            haystack = f"{item.get('topic', '')} {item.get('sub_skill', '')}".lower()
-            if any(kw in haystack for kw in keywords):
-                topic_matches.append(item)
-
-    pool = topic_matches if topic_matches else board_rows
-    if not pool:
-        return []
-
-    tier_matches = [
-        m
-        for m in pool
-        if exam_type and exam_type.lower().split()[0] in m.get("question_style", "").lower()
+    """Load matching textbook exemplars from training/artifacts/<topic>/bank.jsonl."""
+    slug = (topic or "differentiation").strip().lower().replace(" ", "_")
+    candidates = [
+        Path("training/artifacts") / slug / "bank.jsonl",
+        Path("training/data/syllabus_bank.jsonl"),
     ]
-    selected_pool = tier_matches if len(tier_matches) >= limit else pool
-    return random.sample(selected_pool, min(limit, len(selected_pool)))
+    bank_path = next((p for p in candidates if p.exists()), None)
+    if not bank_path:
+        return []
+
+    rows: List[Dict] = []
+    for line in bank_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        item = json.loads(line)
+        if board and item.get("board") and item["board"].upper() != board.upper():
+            continue
+        rows.append(item)
+
+    if not rows:
+        return []
+
+    random.shuffle(rows)
+    return rows[:limit]
