@@ -5,7 +5,7 @@ from training.topics.base import TopicClassification
 TOPIC_SLUG = "differentiation"
 TOPIC_LABEL = "Differentiation"
 TOPIC_FILTER_RE = re.compile(
-    r"\b(?:diff|deriv|tangent|normal|stationary|rate|chain|product|quotient|implicit)\b",
+    r"\b(?:diff\w*|deriv\w*|tangent|normal|stationary|rate|chain|product|quotient|implicit)\b",
     flags=re.IGNORECASE,
 )
 
