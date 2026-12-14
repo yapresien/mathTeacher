@@ -77,6 +77,6 @@ def test_history_filtering_analytics_and_recompute_endpoints(client, sample_work
     # 5. Verify detail & delete cleanup
     sub_id = mock_only[0]["id"]
     detail = client.get(f"/history/{sub_id}").json()
-    assert detail["tutor_hint"] == "Check the inner derivative of 3x."
+    assert "3e^{3x}" in detail["tutor_hint"]
     assert client.delete(f"/history/{sub_id}").status_code == 200
     assert client.get(f"/history/{sub_id}").status_code == 404

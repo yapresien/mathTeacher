@@ -28,3 +28,20 @@ def test_validate_stream_locks_known_problem_and_grades_exact(client, sample_wor
     assert events["part1_ocr"]["unsolved_problem_latex"] == "x^3 - 2x"
     assert events["part2_steps"]["step_by_step"][0]["valid"] is True
     assert events["part3_verdict"]["final_answer_correct"] is True
+
+def test_validate_stream_rejects_blank_sheet(client):
+    import io
+    from PIL import Image
+    blank = Image.new("RGB", (300, 120), color=(249, 247, 242))
+    buf = io.BytesIO()
+    blank.save(buf, format="JPEG")
+    buf.seek(0)
+
+    resp = client.post(
+        "/validate-stream",
+        files={"image": ("blank.jpg", buf, "image/jpeg")},
+        data={"curriculum": "VCE"},
+    )
+    assert resp.status_code == 200
+    assert "event: error" in resp.text
+    assert "Sheet is empty" in resp.text

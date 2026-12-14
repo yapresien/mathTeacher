@@ -122,7 +122,7 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
     const topicEl = document.getElementById("topicSelect");
     const trackEl = document.getElementById("trackSelect");
     const qTextEl = document.getElementById("genQuestionText");
-    const qMarksEl = document.getElementById("genQuestionMarks");
+    const qMarksEl = document.getElementById("genMarksBadge");
     const telem = (window.Whiteboard && window.Whiteboard.getTelemetry) ? window.Whiteboard.getTelemetry() : {};
     const elapsedSec = Math.max(1, Math.round((Date.now() - questionStartedAt) / 1000));
     if (topicEl) formData.append("topic", topicEl.value);
@@ -288,4 +288,99 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
       submitBtn.disabled = false;
     }
   });
+})();
+
+
+// Auto-submit unsubmitted sheet work with prompt before Next Question clears the canvas
+(function () {
+  const nextBtn = document.getElementById('genQuestionBtn');
+  const submitBtn = document.getElementById('submitBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const toastEl = document.getElementById('actionToast');
+
+  if (!nextBtn || !submitBtn) return;
+
+  let sheetSubmitted = false;
+  let toastTimer = null;
+
+  function showActionPrompt(msg, durationMs = 3200) {
+    if (!toastEl) return;
+    toastEl.textContent = msg;
+    toastEl.classList.remove('hidden');
+    if (toastTimer) clearTimeout(toastTimer);
+    if (durationMs > 0) {
+      toastTimer = setTimeout(() => toastEl.classList.add('hidden'), durationMs);
+    }
+  }
+
+  // Mark sheet as submitted whenever submitBtn runs or finishes
+  submitBtn.addEventListener('click', () => {
+    sheetSubmitted = true;
+  }, true);
+
+  if (resetBtn) {
+    resetBtn.addEventListener('click', () => {
+      sheetSubmitted = false;
+      showActionPrompt('Sheet cleared.', 1800);
+    });
+  }
+
+  function waitForSubmissionComplete() {
+    return new Promise((resolve) => {
+      if (!submitBtn.disabled) {
+        // Wait one tick for submitBtn click handler to disable the button, then wait until re-enabled
+        setTimeout(() => {
+          if (!submitBtn.disabled) return resolve();
+          const obs = new MutationObserver(() => {
+            if (!submitBtn.disabled) {
+              obs.disconnect();
+              resolve();
+            }
+          });
+          obs.observe(submitBtn, { attributes: true, attributeFilter: ['disabled'] });
+          setTimeout(() => { obs.disconnect(); resolve(); }, 30000);
+        }, 50);
+        return;
+      }
+      resolve();
+    });
+  }
+
+  // Capture-phase listener intercepts Next Question before default question fetch
+  let bypassAutoSubmit = false;
+  nextBtn.addEventListener('click', async (e) => {
+    if (bypassAutoSubmit) {
+      bypassAutoSubmit = false;
+      return;
+    }
+    const hasInk = window.Whiteboard && typeof window.Whiteboard.isEmpty === 'function'
+      ? !window.Whiteboard.isEmpty()
+      : false;
+
+    if (hasInk && !sheetSubmitted) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      nextBtn.disabled = true;
+      showActionPrompt('Submitting your work to History before loading next question...', 0);
+
+      submitBtn.click();
+      await waitForSubmissionComplete();
+
+      if (window.Whiteboard && typeof window.Whiteboard.clear === 'function') {
+        window.Whiteboard.clear();
+      }
+      sheetSubmitted = false;
+      showActionPrompt('✓ Work saved to History & sheet cleared — loading next question...', 2800);
+
+      nextBtn.disabled = false;
+      bypassAutoSubmit = true;
+      nextBtn.click();
+    } else {
+      if (window.Whiteboard && typeof window.Whiteboard.clear === 'function') {
+        window.Whiteboard.clear();
+      }
+      sheetSubmitted = false;
+      showActionPrompt('Sheet cleared — loading next question...', 2200);
+    }
+  }, true);
 })();

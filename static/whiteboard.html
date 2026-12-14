@@ -6,12 +6,13 @@
   <title>Whiteboard — Live Session</title>
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
-  <link rel="stylesheet" href="/static/whiteboard.css?v=34">
+  <link rel="stylesheet" href="/static/whiteboard.css?v=41">
 
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
 </head>
 <body>
+  <div id="actionToast" class="action-toast hidden" role="status" aria-live="polite"></div>
 
   <!-- ========== TOP BAR ========== -->
   <div class="topbar">
@@ -44,37 +45,35 @@
     <div id="genQuestionText" class="q-text"></div>
     <div id="genQuestionMath" class="q-math"></div>
   </div>
-
-
-  
-  <!-- ========== LEFT HISTORY DRAWER ========== -->
-  <aside id="leftHistoryPane" class="left-hist-pane" aria-label="Submission History">
-    <div class="lhp-header">
-      <div class="lhp-title-row">
-        <span class="lhp-title">History</span>
-        <span id="lhpStats" class="lhp-stats"></span>
-        <div class="lhp-actions">
-          <button type="button" id="lhpExpandBtn" class="lhp-icon-btn" title="Expand / Collapse View">⤢</button>
-          <button type="button" id="lhpCloseBtn" class="lhp-icon-btn" title="Close History">✕</button>
+  <!-- ========== LEFT HISTORY DRAWER (Matches Right Results Pane) ========== -->
+  <aside id="leftHistoryPane" class="left-pane" aria-label="Submission History">
+    <button type="button" id="lhpEdgeTab" class="left-pane-tab" title="Toggle History Drawer">◧</button>
+    <div class="lp-header">
+      <div class="lp-title-row">
+        <span class="lp-title">Practice History</span>
+        <span id="lhpStats" class="lp-badge">—</span>
+        <div class="lp-actions">
+          <button type="button" id="lhpExpandBtn" class="lp-icon-btn" title="Expand / Collapse Handwork View">⤢</button>
+          <button type="button" id="lhpCloseBtn" class="lp-icon-btn" title="Collapse Drawer">«</button>
         </div>
       </div>
-      <div class="lhp-filters">
-        <button type="button" class="lhp-filter-btn active" data-status="all">All</button>
-        <button type="button" class="lhp-filter-btn" data-status="correct">✓</button>
-        <button type="button" class="lhp-filter-btn" data-status="incorrect">✕</button>
-        <select id="lhpModeSelect" class="lhp-select" title="Filter by Session Mode">
+      <div class="lp-filters">
+        <button type="button" class="lp-chip active" data-status="all">All</button>
+        <button type="button" class="lp-chip" data-status="correct">✓ Solved</button>
+        <button type="button" class="lp-chip" data-status="incorrect">✕ Review</button>
+        <select id="lhpModeSelect" class="lp-select" title="Session Mode">
           <option value="all">All Modes</option>
           <option value="practice">Practice</option>
           <option value="drill">Drill</option>
           <option value="sac">SAC</option>
           <option value="mock_exam">Mock</option>
         </select>
-        <button type="button" id="lhpPatternsBtn" class="lhp-filter-btn">Patterns</button>
+        <button type="button" id="lhpPatternsBtn" class="lp-chip">Patterns</button>
       </div>
     </div>
-    <div class="lhp-body">
-      <div id="historyList" class="lhp-list"></div>
-      <div id="historyDetail" class="lhp-detail"></div>
+    <div class="lp-body">
+      <div id="historyList" class="lp-list"></div>
+      <div id="historyDetail" class="lp-detail"></div>
     </div>
   </aside>
 
@@ -87,7 +86,7 @@
   </div>
 
   <!-- ========== COLLAPSIBLE SIDE TOOLBAR ========== -->
-  <div class="side-toolbar" id="sideToolbar">
+  <div class="side-toolbar collapsed" id="sideToolbar">
     <button class="rail-toggle" id="railToggle" title="Toggle tools">☰</button>
 
     <div class="rail-content">
@@ -158,9 +157,9 @@
     </div>
   </div>
 
-  <script src="/static/whiteboard.js?v=34"></script>
+  <script src="/static/whiteboard.js?v=41"></script>
   <script src="/static/math-ui.js?v=25"></script>
-  <script src="/static/whiteboard-app.js?v=34"></script>
+  <script src="/static/whiteboard-app.js?v=41"></script>
   <script>
     (function () {
       const rail = document.getElementById('sideToolbar');
@@ -174,7 +173,7 @@
   </script>
   <script src="/static/right-pane.js?v=25"></script>
 </div>
-<script src="/static/history.js?v=34"></script>
+<script src="/static/history.js?v=41"></script>
 
 </body>
 </html>

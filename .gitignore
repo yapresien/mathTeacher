@@ -21,3 +21,5 @@ training/artifacts/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+data/history.db
+static/submissions/

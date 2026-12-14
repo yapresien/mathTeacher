@@ -2,6 +2,7 @@
   'use strict';
 
   const openBtn     = document.getElementById('historyBtn');
+  const edgeTab     = document.getElementById('lhpEdgeTab');
   const closeBtn    = document.getElementById('lhpCloseBtn');
   const expandBtn   = document.getElementById('lhpExpandBtn');
   const statsEl     = document.getElementById('lhpStats');
@@ -9,7 +10,7 @@
   const detailEl    = document.getElementById('historyDetail');
   const modeSelect  = document.getElementById('lhpModeSelect');
   const patternsBtn = document.getElementById('lhpPatternsBtn');
-  const filterBtns  = document.querySelectorAll('.lhp-filter-btn[data-status]');
+  const filterBtns  = document.querySelectorAll('.lp-chip[data-status]');
 
   if (!openBtn || !listEl) return;
 
@@ -281,4 +282,16 @@ setTimeout(() => loadHistory(currentStatus, currentMode), 1200);
 }
 return res;
 };
+
+  const _tab = document.getElementById('lhpEdgeTab');
+  if (_tab && !_tab.dataset.bound) {
+    _tab.dataset.bound = '1';
+    _tab.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !document.body.classList.contains('left-pane-open');
+      setPaneOpen(willOpen);
+      _tab.textContent = willOpen ? '«' : '◧';
+    });
+  }
+
 })();

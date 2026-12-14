@@ -1,4 +1,16 @@
 import asyncio
+import io
+from PIL import Image, ImageOps
+
+def _has_handwritten_ink(raw_bytes: bytes, min_dark_pixels: int = 80) -> bool:
+    try:
+        img = ImageOps.grayscale(Image.open(io.BytesIO(raw_bytes)))
+        # Count pixels darker than off-white paper (#f9f7f2 -> luma ~247; ink < 190)
+        dark = sum(1 for px in img.getdata() if px < 190)
+        return dark >= min_dark_pixels
+    except Exception:
+        return True
+
 import json
 from typing import AsyncGenerator, List, Optional
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -20,13 +32,13 @@ from training.topics import differentiation as diff_topic
 router = APIRouter(tags=["Validation"])
 
 GROUNDED_HINT_PROMPT = r"""
-You are an experienced Grade 12 mathematics teacher reviewing a student's work.
-You MUST agree with the SymPy-verified reference answer provided below — never invent a different derivative or answer.
-Wrap every math expression in \( ... \).
+You are an experienced Grade 12 VCE mathematics teacher reviewing a student's handwritten solution.
+Agree strictly with the SymPy-verified reference answer below and wrap math in \( ... \).
+Write 1-2 short, encouraging sentences naming the specific calculus rule or algebraic term to fix.
 
-Reply using ONLY these exact XML tags:
-<answer>Exact reference answer in LaTeX</answer>
-<hint>Write 1-2 natural teacher sentences (never copy raw debug strings like 'OK - Notation step'). If correct, praise the specific rule used; if incorrect, name the exact step and term to fix.</hint>
+Example format:
+<answer>3x^2 - 3</answer>
+<hint>Good start differentiating \( x^3 \) to \( 3x^2 \), now check the sign and value when differentiating \( -3x \) and substituting \( x = 1 \).</hint>
 """
 
 
@@ -66,6 +78,9 @@ async def validate_stream(
 
     async def event_generator() -> AsyncGenerator[str, None]:
         try:
+            if not _has_handwritten_ink(raw_bytes):
+                yield _format_sse("error", {"message": "Sheet is empty — write your solution before submitting."})
+                return
             yield _format_sse(
                 "status",
                 {
@@ -142,28 +157,20 @@ async def validate_stream(
             )
             verified_ref = (gt_ans if same_problem else "") or sympy_ref or ""
 
-            step_summary = "; ".join(
-                f"Step {s.step_number} ({s.latex}): {'OK' if s.valid else 'MISMATCH'} - {s.message}"
-                for s in steps_eval
-            )
-            hint_prompt_input = (
-                f"Curriculum: {curriculum}\n"
-                f"Problem: {ocr_data['unsolved_problem_latex']}\n"
-                f"SymPy-verified reference answer: {verified_ref or 'solve accurately'}\n"
-                f"Step checks: {step_summary}\n"
-                f"Student final: {ocr_data['final_answer_latex']}"
-            )
-            hint_raw = await run_text_prompt(
-                system_prompt=GROUNDED_HINT_PROMPT,
-                user_text=hint_prompt_input,
-                temperature=0.1,
-                max_tokens=400,
-            )
-
-            ref_ans = verified_ref or extract_tag(hint_raw, "answer")
-            tutor_hint = extract_tag(
-                hint_raw, "hint", "Check your algebraic and calculus steps carefully."
-            )
+            ref_ans = verified_ref or ""
+            first_bad = next((s for s in steps_eval if not s.valid), None)
+            if first_bad:
+                tutor_hint = (
+                    f"Check Step {first_bad.step_number} (\( {first_bad.latex} \)): "
+                    f"{first_bad.message}."
+                )
+            elif ref_ans:
+                tutor_hint = (
+                    f"Good progression through your calculus steps. "
+                    f"Compare your final line against \( {ref_ans} \) and ensure all parts of the question are answered."
+                )
+            else:
+                tutor_hint = "Check each differentiation step and confirm all parts of the prompt are answered."
 
             is_correct, summary = check_final(
                 student_latex=ocr_data["final_answer_latex"],
