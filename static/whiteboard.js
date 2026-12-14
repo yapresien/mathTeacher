@@ -273,10 +273,6 @@
     } else {
       ctx.globalCompositeOperation = 'source-over';
       ctx.fillStyle = currentColor;
-      ctx.shadowColor = 'rgba(0,0,0,0.15)';
-      ctx.shadowBlur = 3;
-      ctx.shadowOffsetX = 1;
-      ctx.shadowOffsetY = 1;
     }
     ctx.fill();
     ctx.restore();
@@ -295,10 +291,6 @@
     } else {
       ctx.globalCompositeOperation = 'source-over';
       ctx.strokeStyle = currentColor;
-      ctx.shadowColor = 'rgba(0,0,0,0.18)';
-      ctx.shadowBlur = 4;
-      ctx.shadowOffsetX = 1;
-      ctx.shadowOffsetY = 1;
     }
     ctx.beginPath();
     ctx.moveTo(x0, y0);
@@ -342,27 +334,51 @@
     ensureSizeFor(maxStrokeX, maxStrokeY);
   }
 
+  let penSeen = false;
+
   if (window.PointerEvent) {
     canvas.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (e.pointerType === 'pen') {
+        penSeen = true;
+        // If palm touch was captured first, preempt it immediately for Apple Pencil
+        if (drawing && activePointerId !== null && activePointerId !== e.pointerId) {
+          try { canvas.releasePointerCapture(activePointerId); } catch (_) {}
+          drawing = false;
+        }
+      } else if (e.pointerType === 'touch' && penSeen) {
+        // Palm rejection once Apple Pencil has been used on this session
+        return;
+      }
+      e.preventDefault();
       activePointerId = e.pointerId;
-      canvas.setPointerCapture(e.pointerId);
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       startStroke(e);
-    });
+    }, { passive: false });
+
     canvas.addEventListener('pointermove', (e) => {
       if (e.pointerId !== activePointerId) return;
-      moveStroke(e);
-    });
+      e.preventDefault();
+      const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null;
+      if (events && events.length > 0) {
+        for (const ce of events) moveStroke(ce);
+      } else {
+        moveStroke(e);
+      }
+    }, { passive: false });
+
     canvas.addEventListener('pointerup', (e) => {
       if (e.pointerId === activePointerId) {
-        canvas.releasePointerCapture(e.pointerId);
+        try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
         activePointerId = null;
         endStroke();
       }
     });
-    canvas.addEventListener('pointercancel', () => {
-      activePointerId = null;
-      endStroke();
+    canvas.addEventListener('pointercancel', (e) => {
+      if (e.pointerId === activePointerId) {
+        activePointerId = null;
+        endStroke();
+      }
     });
   } else {
     canvas.addEventListener('touchstart', (e) => { if (e.touches.length === 1) { e.preventDefault(); startStroke(e); } }, { passive: false });
