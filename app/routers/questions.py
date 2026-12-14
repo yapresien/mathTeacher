@@ -11,7 +11,11 @@ from app.utils.xml_parser import extract_tag
 from training.topics import differentiation as diff_topic
 from training.topics.base import normalize_vce_log_notation
 
+from collections import deque
+import random
+
 router = APIRouter(tags=["Questions"])
+_RECENT_PROBLEMS: deque[str] = deque(maxlen=16)
 
 TEACHER_GEN_PROMPT = r"""
 You are an expert Grade 12 Mathematics teacher and exam writer for {board_name}.
@@ -124,12 +128,22 @@ async def generate_practice_question(
         else:
             exemplar_block = "Create an authentic exam-standard problem for this topic."
 
-        specialist_rotations = [
-            ("implicit", "implicit_relation"),
-            ("explicit", "inverse_circular_trig"),
-            ("parametric", "parametric_derivative"),
-            ("explicit", "variable_base_and_exponent"),
+        methods_rotations = [
+            ("explicit", "chain_rule", 2, "Use an exponential or circular composite function like e^{ax^2+b} or \\sin(ax+b)."),
+            ("explicit", "product_rule", 3, "Multiply a polynomial power x^n by \\log_e(kx) or e^{kx} and ask for the derivative or tangent gradient."),
+            ("explicit", "quotient_rule", 3, "Use a rational quotient with a linear/quadratic denominator and a trig, log_e, or exponential numerator."),
+            ("explicit", "chain_rule + product_rule", 4, "Combine product and chain rules and ask for stationary point coordinates or tangent equation."),
+            ("explicit", "chain_rule + quotient_rule", 4, "Differentiate a quotient involving a square root (ax+b)^{1/2} or composite circular function."),
+            ("explicit", "power_and_linearity", 3, "Include negative or fractional powers of x with a parameter k or tangent/normal condition."),
         ]
+        specialist_rotations = [
+            ("implicit", "implicit_relation", 4, "Use a mixed polynomial/trig implicit curve F(x, y) = c and ask for dy/dx or tangent gradient."),
+            ("explicit", "inverse_circular_trig", 3, "Differentiate a composite \\sin^{-1}(g(x)), \\cos^{-1}(g(x)), or \\tan^{-1}(g(x)) function."),
+            ("parametric", "parametric_derivative", 4, "Define x(t) and y(t) using polynomials, trig, or e^t and find dy/dx in terms of t."),
+            ("explicit", "variable_base_and_exponent", 4, "Use logarithmic differentiation on a variable base raised to a variable power u(x)^{v(x)}."),
+        ]
+        pool = specialist_rotations if (is_diff_topic and requested_track == "SPECIALIST") else methods_rotations
+        start_offset = random.randrange(len(pool))
 
         marks = 3
         question_text = ""
@@ -138,20 +152,23 @@ async def generate_practice_question(
         matched_candidate = None
 
         for attempt in range(4):
-            rel_hint, method_hint = (
-                specialist_rotations[attempt % len(specialist_rotations)]
-                if (is_diff_topic and requested_track == "SPECIALIST")
-                else ("explicit", "")
-            )
+            rel_hint, method_hint, target_marks, variety_cue = pool[(start_offset + attempt) % len(pool)]
             track_scope_rule = (
                 diff_topic.build_track_instruction(requested_track, rel_hint, method_hint)
                 if is_diff_topic
                 else f"{requested_track} scope: extended {topic.lower()} rules permitted."
             )
+            avoid_list = list(_RECENT_PROBLEMS)[-6:]
+            avoid_line = (
+                "Do NOT repeat or closely copy any of these recent functions: " + "; ".join(avoid_list)
+                if avoid_list else ""
+            )
             system_prompt = (
                 "You are an expert Grade 12 Mathematics teacher and exam writer.\n"
                 "Always write natural logarithms as \\log_e(x) and exact values using surds, \\pi, and fractions.\n"
                 f"{track_scope_rule}\n"
+                f"Variety requirement: {variety_cue}\n"
+                f"{avoid_line}\n"
                 "Write ONLY the unsolved question prompt in <text> (1-2 sentences, inline math inside \\( ... \\)).\n"
                 "Reply using ONLY <marks>, <text>, <latex>, and <answer> XML tags."
             )
@@ -159,14 +176,14 @@ async def generate_practice_question(
                 f"Topic: {topic}\n"
                 f"Track: {requested_track}\n"
                 f"Relation: {rel_hint}\n"
-                f"Method: {method_hint or 'chain_rule + product_rule'}\n"
-                "Marks: 4"
+                f"Method: {method_hint}\n"
+                f"Marks: {target_marks}"
             )
 
             raw_output = await run_text_prompt(
                 system_prompt=system_prompt,
                 user_text=user_prompt,
-                temperature=0.35 + (0.08 * attempt),
+                temperature=0.65 + (0.08 * attempt),
                 max_tokens=900,
             )
 
@@ -250,6 +267,8 @@ async def generate_practice_question(
                         except Exception:
                             pass
 
+            if _norm_math(question_latex) in _RECENT_PROBLEMS:
+                continue
             matched_candidate = (marks, question_text, question_latex, exact_answer_latex)
             break
 
@@ -292,6 +311,7 @@ async def generate_practice_question(
             if sympy_ans:
                 exact_answer_latex = sympy_ans
 
+        _RECENT_PROBLEMS.append(_norm_math(question_latex))
         return GeneratedQuestion(
             board=board_id,
             topic=topic,

@@ -19,3 +19,26 @@ def test_generate_question_rejects_methods_when_specialist_requested(client):
     body = resp.json()
     assert r"\tan^{-1}" in body["question_latex"]
     assert body["exact_answer_latex"] != ""
+
+def test_generate_question_rejects_repeated_expressions_across_clicks(client):
+    from app.routers import questions as q_router
+
+    q_router._RECENT_PROBLEMS.clear()
+
+    # Click 1 produces y = e^{2x} \sin(3x).
+    # Click 2 initially echoes the exact same expression (with different whitespace) on attempt 1,
+    # so the router must reject it and accept attempt 2's fresh expression.
+    mock_outputs = [
+        "<marks>3</marks>\n<text>Differentiate \\( y = e^{2x} \\sin(3x) \\).</text>\n<latex>y = e^{2x} \\sin(3x)</latex>\n<answer>e^{2x}(2\\sin(3x) + 3\\cos(3x))</answer>",
+        "<marks>3</marks>\n<text>Differentiate \\( y = e^{2x}\\sin(3x) \\).</text>\n<latex>y = e^{2x}\\sin(3x)</latex>\n<answer>e^{2x}(2\\sin(3x) + 3\\cos(3x))</answer>",
+        "<marks>3</marks>\n<text>Differentiate \\( y = x^3 \\log_e(2x) \\).</text>\n<latex>y = x^3 \\log_e(2x)</latex>\n<answer>3x^2 \\log_e(2x) + x^2</answer>",
+    ]
+    with patch("app.routers.questions.run_text_prompt", new=AsyncMock(side_effect=mock_outputs)):
+        r1 = client.post("/generate-question", data={"board": "VCE", "topic": "differentiation", "track": "METHODS"})
+        r2 = client.post("/generate-question", data={"board": "VCE", "topic": "differentiation", "track": "METHODS"})
+
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert r1.json()["question_latex"] == r"y = e^{2x} \sin(3x)"
+    assert r2.json()["question_latex"] == r"y = x^3 \log_e(2x)"
+    assert r1.json()["question_latex"] != r2.json()["question_latex"]
