@@ -1,17 +1,21 @@
 (function () {
   'use strict';
 
-  const openBtn    = document.getElementById('historyBtn');
-  const modal      = document.getElementById('historyModal');
-  const closeBtn   = document.getElementById('closeHistoryBtn');
-  const listEl     = document.getElementById('historyList');
-  const detailEl   = document.getElementById('historyDetail');
-  const filterBtns = document.querySelectorAll('.hist-filter-btn');
+  const openBtn     = document.getElementById('historyBtn');
+  const closeBtn    = document.getElementById('lhpCloseBtn');
+  const expandBtn   = document.getElementById('lhpExpandBtn');
+  const statsEl     = document.getElementById('lhpStats');
+  const listEl      = document.getElementById('historyList');
+  const detailEl    = document.getElementById('historyDetail');
+  const modeSelect  = document.getElementById('lhpModeSelect');
+  const patternsBtn = document.getElementById('lhpPatternsBtn');
+  const filterBtns  = document.querySelectorAll('.lhp-filter-btn[data-status]');
 
-  if (!openBtn || !modal) return;
+  if (!openBtn || !listEl) return;
 
   let currentStatus = 'all';
   let currentMode = 'all';
+  let selectedId = null;
 
   const ERROR_LABELS = {
     NONE: '',
@@ -32,7 +36,7 @@
   }
 
   function renderMath(el) {
-    if (window.renderMathInElement) {
+    if (window.renderMathInElement && el) {
       window.renderMathInElement(el, {
         delimiters: [
           { left: '$$', right: '$$', display: true },
@@ -45,50 +49,48 @@
     }
   }
 
-  function ensureModeBar() {
-    const topbar = modal.querySelector('.hist-topbar');
-    if (!topbar || document.getElementById('histModeSelect')) return;
-    const sel = document.createElement('select');
-    sel.id = 'histModeSelect';
-    sel.className = 'hist-filter-btn';
-    sel.innerHTML = [
-      '<option value="all">All Modes</option>',
-      '<option value="practice">Practice</option>',
-      '<option value="drill">Drill Test</option>',
-      '<option value="sac">SAC Test</option>',
-      '<option value="mock_exam">Mock Exam</option>',
-    ].join('');
-    sel.addEventListener('change', () => {
-      currentMode = sel.value;
-      loadList(currentStatus, currentMode);
-    });
-    const filters = topbar.querySelector('.hist-filters');
-    if (filters) filters.appendChild(sel);
-
-    const summaryBtn = document.createElement('button');
-    summaryBtn.type = 'button';
-    summaryBtn.className = 'hist-filter-btn';
-    summaryBtn.textContent = 'Mistake Patterns';
-    summaryBtn.addEventListener('click', loadAnalyticsView);
-    if (filters) filters.appendChild(summaryBtn);
+  function setPaneOpen(open) {
+    document.body.classList.toggle('left-pane-open', open);
+    if (!open) {
+      document.body.classList.remove('left-pane-expanded');
+    }
+    if (open) {
+      loadHistory(currentStatus, currentMode);
+    }
   }
 
-  async function loadList(status = 'all', mode = 'all') {
+  function setPaneExpanded(expanded) {
+    document.body.classList.add('left-pane-open');
+    document.body.classList.toggle('left-pane-expanded', expanded);
+    if (expandBtn) {
+      expandBtn.textContent = expanded ? '⤡' : '⤢';
+      expandBtn.title = expanded ? 'Collapse to Compact List' : 'Expand to Full Handwork View';
+    }
+  }
+
+  async function loadHistory(status = 'all', mode = 'all') {
     currentStatus = status;
     currentMode = mode;
-    listEl.innerHTML = '<div class="hist-empty">Loading history...</div>';
-    const qs = new URLSearchParams({
-      status,
-      session_mode: mode,
-      limit: '100',
-    });
-    const res = await fetch(`/history?${qs.toString()}`);
-    const data = await res.json();
-    const items = data.items || [];
+
+    const qs = new URLSearchParams({ status, session_mode: mode, limit: '100' });
+    const [listRes, statsRes] = await Promise.all([
+      fetch(`/history?${qs.toString()}`),
+      fetch('/history/analytics'),
+    ]);
+    const listData = await listRes.json();
+    const report = await statsRes.json();
+    const items = listData.items || [];
+    const totals = report.totals || {};
+
+    if (statsEl) {
+      statsEl.textContent = totals.attempts
+        ? `${totals.correct}/${totals.attempts} · ${totals.mastery_pct}%`
+        : '0 saved';
+    }
 
     if (!items.length) {
-      listEl.innerHTML = '<div class="hist-empty">No matching submissions found.</div>';
-      detailEl.innerHTML = '<div class="hist-empty">Submit work on the whiteboard to build your assessment history.</div>';
+      listEl.innerHTML = '<div class="hist-empty">No submissions match this filter.</div>';
+      detailEl.innerHTML = '<div class="hist-empty">Submit work on the whiteboard to inspect your handwork here.</div>';
       return;
     }
 
@@ -96,7 +98,8 @@
     items.forEach((item, idx) => {
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = 'hist-item' + (idx === 0 ? ' active' : '');
+      const isSelected = selectedId ? item.id === selectedId : idx === 0;
+      card.className = 'hist-item' + (isSelected ? ' active' : '');
       const earned = item.marks_earned ?? (item.final_answer_correct ? item.marks : 0);
       const badge = item.final_answer_correct
         ? `<span class="hist-badge ok">✓ ${earned}/${item.marks}m</span>`
@@ -110,27 +113,31 @@
 
       card.innerHTML = `
         <div class="hist-item-top">
-          <span class="hist-meta">${item.session_mode || 'practice'} · ${item.track} · ${item.sub_skill || item.topic}</span>
+          <span class="hist-meta">${item.session_mode || 'practice'} · ${item.track}</span>
           ${badge}
         </div>
         <div class="hist-item-prob">${probPreview}</div>
         ${errTag}
-        <div class="hist-item-time">${item.study_date || item.created_at} · ${item.time_spent_sec || 0}s</div>
+        <div class="hist-item-time">${item.study_date || ''} · ${item.sub_skill || item.topic} · ${item.time_spent_sec || 0}s</div>
       `;
       card.addEventListener('click', () => {
+        selectedId = item.id;
         listEl.querySelectorAll('.hist-item').forEach(el => el.classList.remove('active'));
         card.classList.add('active');
+        setPaneExpanded(true);
         loadDetail(item.id);
       });
       listEl.appendChild(card);
     });
 
     renderMath(listEl);
-    loadDetail(items[0].id);
+    const initialId = selectedId && items.some(i => i.id === selectedId) ? selectedId : items[0].id;
+    selectedId = initialId;
+    loadDetail(initialId);
   }
 
   async function loadDetail(id) {
-    detailEl.innerHTML = '<div class="hist-empty">Loading attempt details...</div>';
+    detailEl.innerHTML = '<div class="hist-empty">Loading handwork &amp; steps...</div>';
     const res = await fetch(`/history/${encodeURIComponent(id)}`);
     if (!res.ok) {
       detailEl.innerHTML = '<div class="hist-empty">Could not load attempt.</div>';
@@ -154,12 +161,12 @@
       <div class="hist-detail-header">
         <div>
           <span class="hist-meta">
-            ${item.study_date || ''} · ${(item.session_mode || 'practice').toUpperCase()} · ${item.track} · ${item.sub_skill || item.topic} · ${earned}/${item.marks} marks · ${item.time_spent_sec || 0}s
+            ${item.study_date || ''} · ${(item.session_mode || 'practice').toUpperCase()} · ${item.track} · ${item.sub_skill || item.topic} · ${earned}/${item.marks}m · ${item.time_spent_sec || 0}s
           </span>
           <h3>${item.question_text || ''}</h3>
-          ${item.question_latex ? `<div class="hist-prob-math">$$ ${item.question_latex} $$</div>` : ''}
+          ${item.question_latex ? `<div>$$ ${item.question_latex} $$</div>` : ''}
         </div>
-        <button type="button" class="hist-del-btn" id="histDeleteBtn" title="Delete Attempt">Delete</button>
+        <button type="button" class="hist-del-btn" id="histDeleteBtn">Delete</button>
       </div>
 
       <div class="hist-section">
@@ -170,7 +177,7 @@
       </div>
 
       <div class="hist-section">
-        <h4>Transcribed Steps &amp; SymPy Verification</h4>
+        <h4>Transcribed Steps &amp; SymPy Check</h4>
         ${stepsHtml}
       </div>
 
@@ -181,7 +188,7 @@
         </div>
         <div><strong>Your Final Line:</strong> \\( ${item.final_answer_latex || '—'} \\)</div>
         <div><strong>Reference Solution:</strong> \\( ${item.reference_solution_latex || '—'} \\)</div>
-        <div class="hist-hint"><strong>Tutor Feedback:</strong> ${item.tutor_hint || ''}</div>
+        <div><strong>Tutor Feedback:</strong> ${item.tutor_hint || ''}</div>
       </div>
     `;
 
@@ -191,13 +198,15 @@
     if (delBtn) {
       delBtn.addEventListener('click', async () => {
         await fetch(`/history/${encodeURIComponent(id)}`, { method: 'DELETE' });
-        loadList(currentStatus, currentMode);
+        selectedId = null;
+        loadHistory(currentStatus, currentMode);
       });
     }
   }
 
-  async function loadAnalyticsView() {
-    detailEl.innerHTML = '<div class="hist-empty">Computing assessment breakdown from raw history...</div>';
+  async function loadPatternsView() {
+    setPaneExpanded(true);
+    detailEl.innerHTML = '<div class="hist-empty">Computing recurring mistake patterns...</div>';
     const res = await fetch('/history/analytics');
     const report = await res.json();
     const totals = report.totals || {};
@@ -224,7 +233,7 @@
     detailEl.innerHTML = `
       <div class="hist-detail-header">
         <div>
-          <span class="hist-meta">Live Recomputed Assessment Report</span>
+          <span class="hist-meta">Live Recomputed Assessment Breakdown</span>
           <h3>Mastery: ${totals.mastery_pct ?? 0}% (${totals.marks_earned ?? 0}/${totals.marks ?? 0} marks) · Accuracy: ${totals.accuracy_pct ?? 0}%</h3>
         </div>
       </div>
@@ -233,128 +242,43 @@
         ${repeatsHtml}
       </div>
       <div class="hist-section">
-        <h4>Performance by Sub-Skill</h4>
-        ${skillsHtml}
-      </div>
-    `;
-  }
+Performance by Sub-Skill
+${skillsHtml}
 
-  openBtn.addEventListener('click', () => {
-    ensureModeBar();
-    modal.classList.remove('hidden');
-    loadList(currentStatus, currentMode);
-  });
-  if (closeBtn) {
-    closeBtn.addEventListener('click', () => modal.classList.add('hidden'));
-  }
-  modal.addEventListener('click', (e) => {
-    if (e.target === modal) modal.classList.add('hidden');
-  });
-
-  filterBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      filterBtns.forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      loadList(btn.dataset.status || 'all', currentMode);
-    });
-  });
-})();
-
-// Main-page Recent History Strip renderer & auto-refresh hook
-(function () {
-  const chipsEl  = document.getElementById('mainHistoryChips');
-  const statsEl  = document.getElementById('mainHistoryStats');
-  const alertEl  = document.getElementById('mainHistoryAlert');
-  const openAll  = document.getElementById('openFullHistoryBtn');
-  const modal    = document.getElementById('historyModal');
-  const histBtn  = document.getElementById('historyBtn');
-
-  if (!chipsEl) return;
-
-  async function refreshMainHistoryStrip() {
-    try {
-      const [listRes, statsRes] = await Promise.all([
-        fetch('/history?limit=8'),
-        fetch('/history/analytics'),
-      ]);
-      const listData = await listRes.json();
-      const report = await statsRes.json();
-      const items = listData.items || [];
-      const totals = report.totals || {};
-
-      if (statsEl) {
-        statsEl.textContent = totals.attempts
-          ? `${totals.correct}/${totals.attempts} solved · ${totals.marks_earned}/${totals.marks} marks (${totals.mastery_pct}%)`
-          : 'No submissions yet';
-      }
-
-      const recurring = (report.repeated_mistakes || []).find(m => m.status === 'recurring');
-      if (alertEl) {
-        if (recurring) {
-          alertEl.textContent = `Recurring (${recurring.repeat_count}×): ${recurring.sub_skill} — ${recurring.error_code.replace(/_/g, ' ')}`;
-          alertEl.classList.remove('hidden');
-        } else {
-          alertEl.classList.add('hidden');
-        }
-      }
-
-      if (!items.length) {
-        chipsEl.innerHTML = '<span style="font-size:12px;color:#64748b;">Submit a solution on the whiteboard to see your recent handwork here.</span>';
-        return;
-      }
-
-      chipsEl.innerHTML = '';
-      items.forEach((item) => {
-        const chip = document.createElement('button');
-        chip.type = 'button';
-        chip.className = 'main-hist-chip ' + (item.final_answer_correct ? 'ok' : 'bad');
-        const earned = item.marks_earned ?? (item.final_answer_correct ? item.marks : 0);
-        const icon = item.final_answer_correct ? '✓' : '✕';
-        const mathSpan = item.question_latex ? `\\( ${item.question_latex} \\)` : (item.sub_skill || item.topic);
-        chip.innerHTML = `
-          <strong>${icon} ${earned}/${item.marks}m</strong>
-          <span class="main-hist-chip-tag">${item.session_mode || 'practice'}</span>
-          <span>${mathSpan}</span>
-        `;
-        chip.addEventListener('click', () => {
-          if (histBtn) histBtn.click();
-        });
-        chipsEl.appendChild(chip);
-      });
-
-      if (window.renderMathInElement) {
-        window.renderMathInElement(chipsEl, {
-          delimiters: [{ left: '\\(', right: '\\)', display: false }],
-          throwOnError: false,
-        });
-      }
-    } catch (err) {
-      console.warn('refreshMainHistoryStrip failed:', err);
-    }
-  }
-
-  if (openAll && histBtn) {
-    openAll.addEventListener('click', () => histBtn.click());
-  }
-
-  // Refresh strip when modal closes (in case user deleted an item) or after /validate-stream completes
-  if (modal) {
-    const obs = new MutationObserver(() => {
-      if (modal.classList.contains('hidden')) refreshMainHistoryStrip();
-    });
-    obs.observe(modal, { attributes: true, attributeFilter: ['class'] });
-  }
-
-  const origFetch = window.fetch;
-  window.fetch = async function (...args) {
-    const res = await origFetch.apply(this, args);
-    const url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
-    if (url.includes('/validate-stream')) {
-      setTimeout(refreshMainHistoryStrip, 1200);
-    }
-    return res;
-  };
-
-  window.refreshMainHistoryStrip = refreshMainHistoryStrip;
-  refreshMainHistoryStrip();
+`;
+}
+openBtn.addEventListener('click', () => {
+const isOpen = document.body.classList.contains('left-pane-open');
+setPaneOpen(!isOpen);
+});
+if (closeBtn) closeBtn.addEventListener('click', () => setPaneOpen(false));
+if (expandBtn) {
+expandBtn.addEventListener('click', () => {
+const isExpanded = document.body.classList.contains('left-pane-expanded');
+setPaneExpanded(!isExpanded);
+});
+}
+if (modeSelect) {
+modeSelect.addEventListener('change', () => loadHistory(currentStatus, modeSelect.value));
+}
+if (patternsBtn) {
+patternsBtn.addEventListener('click', loadPatternsView);
+}
+filterBtns.forEach(btn => {
+btn.addEventListener('click', () => {
+filterBtns.forEach(b => b.classList.remove('active'));
+btn.classList.add('active');
+loadHistory(btn.dataset.status || 'all', currentMode);
+});
+});
+// Auto-refresh left pane if open when /validate-stream completes
+const origFetch = window.fetch;
+window.fetch = async function (...args) {
+const res = await origFetch.apply(this, args);
+const url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
+if (url.includes('/validate-stream') && document.body.classList.contains('left-pane-open')) {
+setTimeout(() => loadHistory(currentStatus, currentMode), 1200);
+}
+return res;
+};
 })();

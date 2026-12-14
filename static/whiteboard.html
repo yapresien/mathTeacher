@@ -6,7 +6,7 @@
   <title>Whiteboard — Live Session</title>
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
-  <link rel="stylesheet" href="/static/whiteboard.css?v=32">
+  <link rel="stylesheet" href="/static/whiteboard.css?v=34">
 
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
@@ -45,16 +45,38 @@
     <div id="genQuestionMath" class="q-math"></div>
   </div>
 
-<div id="mainHistoryStrip" class="main-hist-strip" aria-label="Recent Practice History">
-  <div class="main-hist-head">
-    <span class="main-hist-title">Recent History</span>
-    <span id="mainHistoryStats" class="main-hist-stats"></span>
-    <span id="mainHistoryAlert" class="main-hist-alert hidden"></span>
-    <button type="button" id="openFullHistoryBtn" class="main-hist-all-btn">View All &amp; Handwork →</button>
-  </div>
-  <div id="mainHistoryChips" class="main-hist-chips"></div>
-</div>
 
+  
+  <!-- ========== LEFT HISTORY DRAWER ========== -->
+  <aside id="leftHistoryPane" class="left-hist-pane" aria-label="Submission History">
+    <div class="lhp-header">
+      <div class="lhp-title-row">
+        <span class="lhp-title">History</span>
+        <span id="lhpStats" class="lhp-stats"></span>
+        <div class="lhp-actions">
+          <button type="button" id="lhpExpandBtn" class="lhp-icon-btn" title="Expand / Collapse View">⤢</button>
+          <button type="button" id="lhpCloseBtn" class="lhp-icon-btn" title="Close History">✕</button>
+        </div>
+      </div>
+      <div class="lhp-filters">
+        <button type="button" class="lhp-filter-btn active" data-status="all">All</button>
+        <button type="button" class="lhp-filter-btn" data-status="correct">✓</button>
+        <button type="button" class="lhp-filter-btn" data-status="incorrect">✕</button>
+        <select id="lhpModeSelect" class="lhp-select" title="Filter by Session Mode">
+          <option value="all">All Modes</option>
+          <option value="practice">Practice</option>
+          <option value="drill">Drill</option>
+          <option value="sac">SAC</option>
+          <option value="mock_exam">Mock</option>
+        </select>
+        <button type="button" id="lhpPatternsBtn" class="lhp-filter-btn">Patterns</button>
+      </div>
+    </div>
+    <div class="lhp-body">
+      <div id="historyList" class="lhp-list"></div>
+      <div id="historyDetail" class="lhp-detail"></div>
+    </div>
+  </aside>
 
   <!-- ========== SHEET ========== -->
   <div class="sheet-scroll" id="sheetScroll">
@@ -136,9 +158,9 @@
     </div>
   </div>
 
-  <script src="/static/whiteboard.js?v=31"></script>
+  <script src="/static/whiteboard.js?v=34"></script>
   <script src="/static/math-ui.js?v=25"></script>
-  <script src="/static/whiteboard-app.js?v=32"></script>
+  <script src="/static/whiteboard-app.js?v=34"></script>
   <script>
     (function () {
       const rail = document.getElementById('sideToolbar');
@@ -151,25 +173,8 @@
     })();
   </script>
   <script src="/static/right-pane.js?v=25"></script>
-
-<div id="historyModal" class="hist-modal hidden" role="dialog" aria-modal="true" aria-label="Submission History">
-  <div class="hist-dialog">
-    <div class="hist-topbar">
-      <h2>Practice &amp; Handwork History</h2>
-      <div class="hist-filters">
-        <button type="button" class="hist-filter-btn active" data-status="all">All</button>
-        <button type="button" class="hist-filter-btn" data-status="correct">Correct</button>
-        <button type="button" class="hist-filter-btn" data-status="incorrect">Needs Review</button>
-      </div>
-      <button type="button" id="closeHistoryBtn" class="hist-close-btn">✕</button>
-    </div>
-    <div class="hist-body">
-      <div id="historyList" class="hist-list"></div>
-      <div id="historyDetail" class="hist-detail"></div>
-    </div>
-  </div>
 </div>
-<script src="/static/history.js?v=32"></script>
+<script src="/static/history.js?v=34"></script>
 
 </body>
 </html>
