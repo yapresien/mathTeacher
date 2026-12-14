@@ -127,9 +127,19 @@ def check_final(
     target_latex: str,
     curriculum: str,
 ) -> Tuple[bool, str]:
+    student_clean = re.sub(
+        r"^(?:\\frac\{d[a-zA-Z]\}\{d[a-zA-Z]\}|[a-zA-Z]'\([a-zA-Z]\)|[a-zA-Z]')\s*=\s*",
+        "",
+        (student_latex or "").strip(),
+    )
+    target_clean = re.sub(
+        r"^(?:\\frac\{d[a-zA-Z]\}\{d[a-zA-Z]\}|[a-zA-Z]'\([a-zA-Z]\)|[a-zA-Z]')\s*=\s*",
+        "",
+        (target_latex or "").strip(),
+    )
     """Verify the student's final answer against the reference solution under board rules."""
-    s_expr = parse_sympy(student_latex)
-    t_expr = parse_sympy(target_latex)
+    s_expr = parse_sympy(student_clean)
+    t_expr = parse_sympy(target_clean)
 
     if s_expr is None or t_expr is None:
         return False, "Compare your final line with the worked solution below."

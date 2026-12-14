@@ -1,3 +1,5 @@
+let questionStartedAt = Date.now();
+let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
 /* =========================================================================
    whiteboard-app.js — Next Question + Submit Work for the whiteboard flow.
    ========================================================================= */
@@ -21,6 +23,7 @@
       const ok = confirm("Clear the sheet? This cannot be undone after clearing.");
       if (!ok) return;
       window.Whiteboard.clear();
+      questionStartedAt = Date.now();
     });
   }
 
@@ -115,6 +118,24 @@
     }
 
     const formData = new FormData();
+    const modeEl = document.getElementById("sessionModeSelect");
+    const topicEl = document.getElementById("topicSelect");
+    const trackEl = document.getElementById("trackSelect");
+    const qTextEl = document.getElementById("genQuestionText");
+    const qMarksEl = document.getElementById("genQuestionMarks");
+    const telem = (window.Whiteboard && window.Whiteboard.getTelemetry) ? window.Whiteboard.getTelemetry() : {};
+    const elapsedSec = Math.max(1, Math.round((Date.now() - questionStartedAt) / 1000));
+    if (topicEl) formData.append("topic", topicEl.value);
+    if (trackEl) formData.append("track", trackEl.value);
+    if (qTextEl) formData.append("question_text", qTextEl.textContent.trim());
+    if (qMarksEl) formData.append("marks", (qMarksEl.textContent || "3").replace(/\D/g, "") || "3");
+    formData.append("session_mode", modeEl ? modeEl.value : "practice");
+    formData.append("session_id", currentSessionId);
+    formData.append("time_spent_sec", String(elapsedSec));
+    formData.append("stroke_count", String(telem.strokeCount || 0));
+    formData.append("undo_count", String(telem.undoCount || 0));
+    formData.append("erase_count", String(telem.eraseCount || 0));
+    formData.append("input_device", telem.lastInputDevice || "unknown");
     formData.append("image", blob, "work.jpg");
     formData.append("curriculum", document.getElementById("curriculum").value);
 

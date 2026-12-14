@@ -6,7 +6,7 @@
   <title>Whiteboard — Live Session</title>
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
-  <link rel="stylesheet" href="/static/whiteboard.css?v=26">
+  <link rel="stylesheet" href="/static/whiteboard.css?v=32">
 
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
@@ -22,6 +22,8 @@
       <option value="functions">Functions</option>
     </select>
     <select id="trackSelect" title="Subject Track"><option value="METHODS">Methods</option><option value="SPECIALIST">Specialist</option></select>
+    <select id="sessionModeSelect" title="Session Mode"><option value="practice">Practice</option><option value="drill">Drill Test</option><option value="sac">SAC Test</option><option value="mock_exam">Mock Exam</option></select>
+    <button id="historyBtn" type="button" title="View Past Submissions">History</button>
     <select id="examTypeSelect">
       <option value="short-answer">Short Answer</option>
       <option value="multiple-choice">Multiple Choice</option>
@@ -42,6 +44,17 @@
     <div id="genQuestionText" class="q-text"></div>
     <div id="genQuestionMath" class="q-math"></div>
   </div>
+
+<div id="mainHistoryStrip" class="main-hist-strip" aria-label="Recent Practice History">
+  <div class="main-hist-head">
+    <span class="main-hist-title">Recent History</span>
+    <span id="mainHistoryStats" class="main-hist-stats"></span>
+    <span id="mainHistoryAlert" class="main-hist-alert hidden"></span>
+    <button type="button" id="openFullHistoryBtn" class="main-hist-all-btn">View All &amp; Handwork →</button>
+  </div>
+  <div id="mainHistoryChips" class="main-hist-chips"></div>
+</div>
+
 
   <!-- ========== SHEET ========== -->
   <div class="sheet-scroll" id="sheetScroll">
@@ -123,9 +136,9 @@
     </div>
   </div>
 
-  <script src="/static/whiteboard.js?v=26"></script>
+  <script src="/static/whiteboard.js?v=31"></script>
   <script src="/static/math-ui.js?v=25"></script>
-  <script src="/static/whiteboard-app.js?v=25"></script>
+  <script src="/static/whiteboard-app.js?v=32"></script>
   <script>
     (function () {
       const rail = document.getElementById('sideToolbar');
@@ -138,5 +151,25 @@
     })();
   </script>
   <script src="/static/right-pane.js?v=25"></script>
+
+<div id="historyModal" class="hist-modal hidden" role="dialog" aria-modal="true" aria-label="Submission History">
+  <div class="hist-dialog">
+    <div class="hist-topbar">
+      <h2>Practice &amp; Handwork History</h2>
+      <div class="hist-filters">
+        <button type="button" class="hist-filter-btn active" data-status="all">All</button>
+        <button type="button" class="hist-filter-btn" data-status="correct">Correct</button>
+        <button type="button" class="hist-filter-btn" data-status="incorrect">Needs Review</button>
+      </div>
+      <button type="button" id="closeHistoryBtn" class="hist-close-btn">✕</button>
+    </div>
+    <div class="hist-body">
+      <div id="historyList" class="hist-list"></div>
+      <div id="historyDetail" class="hist-detail"></div>
+    </div>
+  </div>
+</div>
+<script src="/static/history.js?v=32"></script>
+
 </body>
 </html>

@@ -13,7 +13,9 @@ from app.services.math_validator import (
     solve_reference_latex,
 )
 from app.utils.image_ops import optimize_image_for_vlm
+from app.services.history_db import save_submission
 from app.utils.xml_parser import extract_all_tags, extract_tag
+from training.topics import differentiation as diff_topic
 
 router = APIRouter(tags=["Validation"])
 
@@ -43,6 +45,22 @@ async def validate_stream(
     curriculum: str = Form("VCE"),
     ground_truth_latex: Optional[str] = Form(None),
     ground_truth_problem: Optional[str] = Form(None),
+    topic: Optional[str] = Form("Differentiation"),
+    track: Optional[str] = Form("METHODS"),
+    marks: Optional[int] = Form(3),
+    question_text: Optional[str] = Form(""),
+    session_mode: Optional[str] = Form("practice"),
+    session_id: Optional[str] = Form(""),
+    session_title: Optional[str] = Form(""),
+    exam_type: Optional[str] = Form("Exam 1 (Tech-Free)"),
+    difficulty: Optional[str] = Form("Medium"),
+    time_spent_sec: Optional[int] = Form(0),
+    stroke_count: Optional[int] = Form(0),
+    undo_count: Optional[int] = Form(0),
+    erase_count: Optional[int] = Form(0),
+    input_device: Optional[str] = Form("unknown"),
+    attempt_number: Optional[int] = Form(1),
+    parent_submission_id: Optional[str] = Form(""),
 ) -> StreamingResponse:
     raw_bytes = await image.read()
 
@@ -153,9 +171,46 @@ async def validate_stream(
                 curriculum=curriculum,
             )
 
+            detected_sub_skill = ""
+            if diff_topic.TOPIC_FILTER_RE.search(topic or ""):
+                detected_sub_skill = diff_topic.classify(
+                    question_text or "",
+                    ocr_data["unsolved_problem_latex"],
+                    ref_ans,
+                ).rule_composition
+            sub_id = save_submission(
+                raw_image_bytes=raw_bytes,
+                board=curriculum,
+                topic=(topic or "Differentiation"),
+                track=(track or "METHODS"),
+                marks=int(marks or 3),
+                question_text=(question_text or ""),
+                question_latex=ocr_data["unsolved_problem_latex"],
+                problem_type=ocr_data["problem_type"],
+                student_steps=ocr_data["student_steps_latex"],
+                final_answer_latex=ocr_data["final_answer_latex"],
+                reference_solution_latex=ref_ans,
+                final_answer_correct=is_correct,
+                step_by_step=[step.model_dump() for step in steps_eval],
+                tutor_hint=tutor_hint,
+                session_mode=session_mode or "practice",
+                session_id=session_id or "",
+                session_title=session_title or "",
+                exam_type=exam_type or "Exam 1 (Tech-Free)",
+                difficulty=difficulty or "Medium",
+                sub_skill=detected_sub_skill,
+                time_spent_sec=int(time_spent_sec or 0),
+                stroke_count=int(stroke_count or 0),
+                undo_count=int(undo_count or 0),
+                erase_count=int(erase_count or 0),
+                input_device=input_device or "unknown",
+                attempt_number=int(attempt_number or 1),
+                parent_submission_id=parent_submission_id or "",
+            )
             yield _format_sse(
                 "part3_verdict",
                 {
+                    "submission_id": sub_id,
                     "final_answer_correct": is_correct,
                     "overall_feedback": summary,
                     "reference_solution_latex": ref_ans,

@@ -30,5 +30,7 @@ async def no_cache_dev(request, call_next):
 async def serve_ui():
     return FileResponse("index.html")
 
+from app.routers import history
 app.include_router(validation.router)
+app.include_router(history.router)
 app.include_router(questions.router)
