@@ -29,7 +29,9 @@ SPECIALIST_PATTERNS: List[Tuple[str, str]] = [
     (
         "parametric_derivative",
         r"\\frac\s*\{\s*dy\s*\}\s*\{\s*dt\s*\}.*\\frac\s*\{\s*dx\s*\}\s*\{\s*dt\s*\}"
-        r"|\\frac\s*\{\s*dx\s*\}\s*\{\s*dt\s*\}.*\\frac\s*\{\s*dy\s*\}\s*\{\s*dt\s*\}",
+        r"|\\frac\s*\{\s*dx\s*\}\s*\{\s*dt\s*\}.*\\frac\s*\{\s*dy\s*\}\s*\{\s*dt\s*\}"
+        r"|\bx\s*=[^,\n]*\bt\b[^,\n]*[,;\s]+y\s*=[^,\n]*\bt\b"
+        r"|\by\s*=[^,\n]*\bt\b[^,\n]*[,;\s]+x\s*=[^,\n]*\bt\b",
     ),
     (
         "variable_base_and_exponent",
@@ -95,7 +97,8 @@ def classify(question_text: str, question_latex: str, answer_latex: str = "") ->
     reasons: List[str] = []
 
     relation_form = "explicit"
-    if _is_implicit_xy_relation(question_latex):
+    is_param_pair = bool(re.search(r"\bx\s*=[^,\n]*\bt\b.*\by\s*=[^,\n]*\bt\b|\by\s*=[^,\n]*\bt\b.*\bx\s*=[^,\n]*\bt\b", combined))
+    if not is_param_pair and _is_implicit_xy_relation(question_latex):
         relation_form = "implicit"
         reasons.append("implicit_relation")
 

@@ -60,7 +60,11 @@ async def validate_stream(
 
             ocr_raw = await run_vision_prompt(
                 system_prompt=OCR_PROMPT,
-                user_text="Transcribe the problem and each handwritten line.",
+                user_text=(
+                    f"Known problem: {ground_truth_problem.strip()}. Transcribe ONLY the student's handwritten steps and final answer."
+                    if (ground_truth_problem or "").strip()
+                    else "Transcribe the problem and each handwritten line."
+                ),
                 b64_image=b64_img,
                 max_tokens=600,
             )
@@ -74,7 +78,7 @@ async def validate_stream(
 
             ocr_data = {
                 "problem_type": extract_tag(ocr_raw, "type", "SIMPLIFICATION").upper(),
-                "unsolved_problem_latex": extract_tag(ocr_raw, "problem"),
+                "unsolved_problem_latex": (ground_truth_problem or "").strip() or extract_tag(ocr_raw, "problem"),
                 "student_steps_latex": student_steps,
                 "final_answer_latex": final_answer,
             }
