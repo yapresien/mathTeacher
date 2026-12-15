@@ -7,6 +7,8 @@ from training.topics import (
     differentiation,
     integration,
     probability_and_statistics,
+    logic_and_proof,
+    vectors,
 )
 
 TOPIC_MODULES: Dict[str, ModuleType] = {
@@ -15,6 +17,8 @@ TOPIC_MODULES: Dict[str, ModuleType] = {
     differentiation.TOPIC_SLUG: differentiation,
     integration.TOPIC_SLUG: integration,
     probability_and_statistics.TOPIC_SLUG: probability_and_statistics,
+    logic_and_proof.TOPIC_SLUG: logic_and_proof,
+    vectors.TOPIC_SLUG: vectors,
 }
 
 _ALIASES: Dict[str, str] = {}
@@ -62,4 +66,6 @@ __all__ = [
     "differentiation",
     "integration",
     "probability_and_statistics",
+    "logic_and_proof",
+    "vectors",
 ]

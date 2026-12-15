@@ -94,6 +94,34 @@ TOPIC_ASSESSMENT_RULES: Dict[str, TopicAssessmentRule] = {
             "premature_rounding",
         ),
     ),
+    "logic_and_proof": TopicAssessmentRule(
+        topic_slug="logic_and_proof",
+        required_notation=(
+            "State the base case, inductive hypothesis, and inductive step explicitly.",
+            "Define integer variables (e.g., n = 2k, k in Z) before algebraic manipulation.",
+            "Conclude with a clear closing statement tying back to the claim.",
+        ),
+        exam1_exact_required=True,
+        deduction_checks=(
+            "missing_base_case",
+            "assumed_conclusion_in_proof",
+            "incomplete_quantifier_definition",
+        ),
+    ),
+    "vectors": TopicAssessmentRule(
+        topic_slug="vectors",
+        required_notation=(
+            "Distinguish vectors (i, j, k or bold) from scalar magnitudes and resolutes.",
+            "Give angles in radians unless degrees are explicitly requested.",
+            "Write plane equations in Cartesian form ax + by + cz = d with normal vector.",
+        ),
+        exam1_exact_required=True,
+        deduction_checks=(
+            "scalar_vector_resolute_confused",
+            "missing_unit_vector_normalization",
+            "incorrect_normal_vector",
+        ),
+    ),
 }
 
 def get_assessment_rule(topic_slug: str) -> TopicAssessmentRule:
