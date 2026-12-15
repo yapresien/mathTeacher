@@ -22,7 +22,7 @@ SPECIALIST_PATTERNS: List[Tuple[str, str]] = [
     ),
     (
         "integration_by_parts",
-        r"\bby\s+parts\b|\\int[^\n]*(?:x\s*(?:e\^|\\sin|\\cos|\\log_e)|\\log_e\s*\(x\))",
+        r"\b(?:by\s+parts|reduction\s+formula)\b|\\int[^\n]*(?:x\s*(?:e\^|\\sin|\\cos|\\log_e)|\\log_e\s*\(x\))",
     ),
     (
         "inverse_circular_integral",
@@ -38,11 +38,11 @@ SPECIALIST_PATTERNS: List[Tuple[str, str]] = [
     ),
     (
         "solid_of_revolution_or_arc_length",
-        r"\b(?:solid\s+of\s+revolution|rotated\s+about|volume\s+formed|arc\s+length)\b|\\pi\s*\\int",
+        r"\b(?:solid\s+of\s+revolution|surface\s+(?:area\s+)?of\s+revolution|rotated\s+about|volume\s+formed|arc\s+length)\b|\\pi\s*\\int",
     ),
     (
         "differential_equation",
-        r"\b(?:differential\s+equation|separating\s+variables|euler['’]?s\s+method|logistic)\b|\\frac\s*\{\s*dy\s*\}\s*\{\s*dx\s*\}\s*=.*\by\b",
+        r"\b(?:differential\s+equation|separating\s+variables|slope\s+fields?|direction\s+fields?|euler['’]?s\s+method|logistic)\b|\\frac\s*\{\s*dy\s*\}\s*\{\s*dx\s*\}\s*=.*\by\b",
     ),
 ]
 

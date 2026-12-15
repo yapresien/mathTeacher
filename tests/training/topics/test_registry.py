@@ -29,3 +29,13 @@ def test_classify_question_delegates_to_topic_module():
     assert cls.topic == "Integration"
     assert cls.track == "SPECIALIST"
     assert "integration_by_parts" in cls.promoted_reasons
+
+def test_specialist_routine_drill_is_not_floored_at_three_marks():
+    cls = classify_question(
+        "exponentials_logs_and_trig",
+        "Evaluate \\arctan(1).",
+        "\\arctan(1)",
+        "\\frac{\\pi}{4}",
+    )
+    assert cls.track == "SPECIALIST"
+    assert cls.marks == 2

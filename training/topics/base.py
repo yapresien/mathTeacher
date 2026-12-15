@@ -58,8 +58,6 @@ def compute_rubric_marks(
         score += 1
     if re.search(r"\b(?:show\s+that|prove\s+that|hence)\b", combined, flags=re.IGNORECASE):
         score += 1
-    if is_specialist:
-        score = max(score, 3)
     return max(1, min(5, score))
 
 

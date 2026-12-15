@@ -329,30 +329,194 @@
     renderMath(subEl);
   }
 
+  const SUBTOPIC_CATALOG = {
+    functions_and_graphs: {
+      label: 'Functions & Graphs',
+      METHODS: [
+        ['domain_and_range', 'Domain, Range & Maximal Intervals'],
+        ['inverse_function', 'Inverse Functions & Restrictions'],
+        ['composite_function', 'Composite Functions'],
+        ['asymptotes', 'Hyperbolas, Truncus & Asymptotes'],
+      ],
+      SPECIALIST: [
+        ['partial_fractions', 'Rational Functions & Partial Fractions'],
+        ['oblique_or_rational_function', 'Oblique & Vertical Asymptotes'],
+        ['conic_sections', 'Ellipses, Hyperbolas & Conics'],
+        ['complex_numbers', 'Complex Numbers, De Moivre, nth Roots & Conjugate Roots'],
+      ],
+    },
+    exponentials_logs_and_trig: {
+      label: 'Exponentials, Logs & Trig',
+      METHODS: [
+        ['exponential_equations', 'Exponential Graphs & Equations'],
+        ['logarithm_laws', 'Logarithm Laws & Natural Logs (log_e)'],
+        ['circular_functions', 'Circular Functions: Period & Amplitude'],
+        ['equation_solving', 'Solving Trig Equations in Radians'],
+      ],
+      SPECIALIST: [
+        ['inverse_circular_trig', 'Inverse Circular Functions (arcsin, arccos, arctan)'],
+        ['reciprocal_trig', 'Reciprocal Trig Functions (sec, csc, cot)'],
+        ['compound_or_double_angle', 'Compound & Double-Angle Identities'],
+        ['linear_trig_combination', 'Harmonic Form: R cos(x - alpha)'],
+      ],
+    },
+    differentiation: {
+      label: 'Differentiation',
+      METHODS: [
+        ['power_and_linearity', 'Powers, Tangents & Normals'],
+        ['chain_rule', 'Composite Functions (Chain Rule)'],
+        ['product_rule', 'Products of Functions (Product Rule)'],
+        ['quotient_rule', 'Quotients of Functions (Quotient Rule)'],
+        ['chain_rule + product_rule', 'Stationary Points & Combined Product-Chain'],
+        ['chain_rule + quotient_rule', 'Combined Quotient-Chain Applications'],
+      ],
+      SPECIALIST: [
+        ['inverse_circular_trig', 'Derivatives of Inverse Circular Functions'],
+        ['implicit_relation', 'Implicit Differentiation, Related Rates & Concavity'],
+        ['parametric_derivative', 'Parametric Curves & Derivatives'],
+        ['variable_base_and_exponent', 'Logarithmic Differentiation'],
+      ],
+    },
+    integration: {
+      label: 'Integration',
+      METHODS: [
+        ['antiderivative', 'Antiderivatives & Standard Forms'],
+        ['definite_integral', 'Definite Integrals & Fundamental Theorem'],
+        ['area_calculation', 'Area Under & Between Curves'],
+        ['average_value', 'Average Value of a Function'],
+      ],
+      SPECIALIST: [
+        ['integration_by_substitution', 'Integration by Substitution'],
+        ['integration_by_parts', 'Integration by Parts, Reduction & Arc/Surface Length'],
+        ['inverse_circular_integral', 'Inverse Circular Antiderivatives'],
+        ['differential_equation', 'Differential Equations, Slope Fields & Euler Method'],
+      ],
+    },
+    probability_and_statistics: {
+      label: 'Probability & Statistics',
+      METHODS: [
+        ['binomial_distribution', 'Discrete & Binomial Distributions'],
+        ['continuous_pdf', 'Continuous Probability Density Functions'],
+        ['normal_distribution', 'Normal Distribution & Z-Scores'],
+        ['statistical_inference', 'Sampling & Proportion Confidence Intervals'],
+      ],
+      SPECIALIST: [
+        ['linear_combination_of_rvs', 'Linear Combinations of Random Variables'],
+        ['sample_mean_and_clt', 'Sample Mean & Central Limit Theorem'],
+        ['confidence_interval_for_mean', 'Confidence Intervals for the Mean'],
+        ['hypothesis_testing', 'Hypothesis Testing, p-Values & Errors'],
+      ],
+    },
+  };
+
+  function populateSubTopicSelect() {
+    const scopeSel = document.getElementById('dashAnalyticsScope');
+    const subSel = document.getElementById('dashTopic');
+    const trackSel = document.getElementById('dashTrack');
+    if (!subSel) return;
+
+    const selectedScope = scopeSel ? scopeSel.value : '';
+    const track = (trackSel && trackSel.value) || 'METHODS';
+    subSel.innerHTML = '';
+
+    const appendOptions = (target, slug, items) => {
+      items.forEach(([skillKey, skillLabel]) => {
+        const opt = document.createElement('option');
+        opt.value = `${slug}::${skillKey}`;
+        opt.textContent = skillLabel;
+        target.appendChild(opt);
+      });
+    };
+
+    const appendTopicGroup = (slug, includeTopicHeader) => {
+      const entry = SUBTOPIC_CATALOG[slug];
+      if (!entry) return;
+      const coreItems = entry.METHODS || [];
+      const extItems = entry.SPECIALIST || [];
+
+      if (includeTopicHeader) {
+        const group = document.createElement('optgroup');
+        group.label = entry.label;
+        const allOpt = document.createElement('option');
+        allOpt.value = `${slug}::`;
+        allOpt.textContent = `All ${entry.label}`;
+        group.appendChild(allOpt);
+        appendOptions(group, slug, coreItems);
+        if (track === 'SPECIALIST' && extItems.length) {
+          appendOptions(group, slug, extItems);
+        }
+        subSel.appendChild(group);
+        return;
+      }
+
+      const allOpt = document.createElement('option');
+      allOpt.value = `${slug}::`;
+      allOpt.textContent = `All ${entry.label} Units`;
+      subSel.appendChild(allOpt);
+
+      if (track === 'SPECIALIST') {
+        const coreGroup = document.createElement('optgroup');
+        coreGroup.label = 'Core Foundations (Methods)';
+        appendOptions(coreGroup, slug, coreItems);
+        subSel.appendChild(coreGroup);
+
+        const extGroup = document.createElement('optgroup');
+        extGroup.label = 'Specialist Extensions';
+        appendOptions(extGroup, slug, extItems);
+        subSel.appendChild(extGroup);
+      } else {
+        appendOptions(subSel, slug, coreItems);
+      }
+    };
+
+    if (!selectedScope) {
+      Object.keys(SUBTOPIC_CATALOG).forEach(slug => appendTopicGroup(slug, true));
+    } else {
+      appendTopicGroup(selectedScope, false);
+    }
+  }
+
   document.querySelectorAll('.role-tab').forEach(btn => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.role-tab').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       currentRole = btn.dataset.role || 'student';
-      const scopeSel = document.getElementById('dashAnalyticsScope');
+      refreshView();
+    });
+  });
+
+  const scopeSel = document.getElementById('dashAnalyticsScope');
   if (scopeSel) {
+    currentScope = scopeSel.value;
     scopeSel.addEventListener('change', () => {
       currentScope = scopeSel.value;
+      populateSubTopicSelect();
       refreshView();
     });
   }
 
-  refreshView();
+  const trackSel = document.getElementById('dashTrack');
+  if (trackSel) {
+    trackSel.addEventListener('change', () => {
+      populateSubTopicSelect();
     });
-  });
+  }
+
+  populateSubTopicSelect();
 
   document.getElementById('startSessionBtn').addEventListener('click', () => {
-    window.location.href = whiteboardUrl({
-      topic: document.getElementById('dashTopic').value,
+    const rawVal = document.getElementById('dashTopic').value || 'differentiation::';
+    const [topicSlug, subSkill] = rawVal.includes('::') ? rawVal.split('::', 2) : [rawVal, ''];
+    const params = {
+      topic: topicSlug || 'differentiation',
       track: document.getElementById('dashTrack').value,
       mode: document.getElementById('dashMode').value,
       auto: '1',
-    });
+    };
+    if (subSkill) {
+      params.skill = subSkill;
+    }
+    window.location.href = whiteboardUrl(params);
   });
 
   document.getElementById('recomputeBtn').addEventListener('click', async () => {
