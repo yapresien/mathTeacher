@@ -51,15 +51,16 @@ async def run_text_prompt(
     user_text: str,
     temperature: float = 0.1,
     max_tokens: int = 1000,
+    think: bool = False,
 ) -> str:
-    """Send a text-only prompt to Qwen3-14B with thinking disabled for fast XML output."""
+    """Send a text-only prompt to the configured reasoning model (fast XML by default)."""
     response = await client.chat.completions.create(
         model=REASONING_MODEL,
         temperature=temperature,
         max_tokens=max_tokens,
         extra_body={
             "keep_alive": KEEP_ALIVE_DURATION,
-            "think": False,
+            "think": think,
             "options": {"repeat_penalty": 1.15},
         },
         messages=[

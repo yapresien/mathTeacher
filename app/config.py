@@ -16,6 +16,6 @@ OLLAMA_API_KEY = "ollama"
 VLM_MODEL = os.getenv("VLM_MODEL", "qwen2.5vl:7b")
 
 # Text reasoning model for hints, worked solutions, and VCE question generation
-REASONING_MODEL = os.getenv("REASONING_MODEL", "qwen2.5vl:7b")
+REASONING_MODEL = os.getenv("REASONING_MODEL", "mathmentor-vce:8b-r1-gen-val")
 KEEP_ALIVE_DURATION = "30m"
 MAX_IMAGE_DIM = 896
