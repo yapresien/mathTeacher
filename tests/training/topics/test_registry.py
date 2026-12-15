@@ -1,0 +1,31 @@
+from training.topics import (
+    TOPIC_MODULES,
+    classify_question,
+    get_topic_module,
+    list_topics,
+)
+
+def test_registry_lists_all_five_vce_topics():
+    topics = list_topics()
+    slugs = [t["slug"] for t in topics]
+    assert slugs == [
+        "functions_and_graphs",
+        "exponentials_logs_and_trig",
+        "differentiation",
+        "integration",
+        "probability_and_statistics",
+    ]
+    assert len(TOPIC_MODULES) == 5
+
+def test_registry_resolves_slugs_labels_and_keywords():
+    assert get_topic_module("functions_and_graphs").TOPIC_SLUG == "functions_and_graphs"
+    assert get_topic_module("Functions & Graphs").TOPIC_SLUG == "functions_and_graphs"
+    assert get_topic_module("probability").TOPIC_SLUG == "probability_and_statistics"
+    assert get_topic_module("exponentials").TOPIC_SLUG == "exponentials_logs_and_trig"
+    assert get_topic_module("integration").TOPIC_SLUG == "integration"
+
+def test_classify_question_delegates_to_topic_module():
+    cls = classify_question("integration", "Evaluate \\int x e^{2x}\\,dx.", "\\int x e^{2x}\\,dx")
+    assert cls.topic == "Integration"
+    assert cls.track == "SPECIALIST"
+    assert "integration_by_parts" in cls.promoted_reasons

@@ -12,7 +12,7 @@ from app.services.bank_retriever import load_exemplars
 from app.services.llm_client import run_text_prompt
 from app.services.math_validator import parse_sympy, solve_reference_latex
 from app.utils.xml_parser import extract_tag
-from training.topics import differentiation as diff_topic
+from training.topics import get_topic_module
 from training.topics.base import normalize_vce_log_notation
 
 router = APIRouter(tags=["Questions"])
@@ -102,7 +102,8 @@ async def generate_practice_question(
         requested_track = (
             track.upper() if track.upper() in {"METHODS", "SPECIALIST"} else "METHODS"
         )
-        is_diff_topic = bool(diff_topic.TOPIC_FILTER_RE.search(topic))
+        topic_mod = get_topic_module(topic)
+        is_diff_topic = topic_mod.TOPIC_SLUG == "differentiation"
         wanted_skill = (target_sub_skill or "").strip().lower()
         print(
             f"[GEN] model={REASONING_MODEL} board={board_id} topic={topic} "
@@ -126,12 +127,11 @@ async def generate_practice_question(
                 flags=re.IGNORECASE,
             ):
                 continue
-            if is_diff_topic:
-                ex_cls = diff_topic.classify(q_t, q_l, q_a)
-                if ex_cls.track != requested_track:
-                    continue
-                if wanted_skill and wanted_skill not in ex_cls.rule_composition.lower():
-                    continue
+            ex_cls = topic_mod.classify(q_t, q_l, q_a)
+            if ex_cls.track != requested_track:
+                continue
+            if wanted_skill and wanted_skill not in ex_cls.rule_composition.lower():
+                continue
             if not _is_mathematically_sound(q_t, _strip_delimiters(q_l)):
                 continue
             exemplars.append(ex)
@@ -152,11 +152,68 @@ async def generate_practice_question(
             ("parametric", "parametric_derivative", 4, "Define x(t) and y(t) using polynomials, trig, or e^t and find dy/dx in terms of t."),
             ("explicit", "variable_base_and_exponent", 4, "Use logarithmic differentiation on a variable base raised to a variable power u(x)^{v(x)}."),
         ]
-        pool = (
-            specialist_rotations
-            if (is_diff_topic and requested_track == "SPECIALIST")
-            else methods_rotations
-        )
+        topic_rotations = {
+            "functions_and_graphs": {
+                "METHODS": [
+                    ("explicit", "domain_and_range", 2, "Find the maximal domain and range of a square-root or truncus function."),
+                    ("inverse", "inverse_function", 3, "Find the rule and domain of the inverse function f^{-1}(x)."),
+                    ("explicit", "composite_function", 3, "Form a composite function f(g(x)) and state its domain or solve f(g(x)) = k."),
+                    ("explicit", "asymptotes", 3, "State the vertical and horizontal asymptotes and intercepts of a hyperbola."),
+                ],
+                "SPECIALIST": [
+                    ("explicit", "complex_numbers", 3, "Convert z = a + bi to polar r \\operatorname{cis}(\\theta) form or apply De Moivre's theorem."),
+                    ("explicit", "partial_fractions", 4, "Resolve a proper rational function into partial fractions."),
+                    ("explicit", "oblique_or_rational_function", 4, "Find the oblique and vertical asymptotes of a rational function."),
+                    ("implicit_conic", "conic_sections", 4, "Find the centre, vertices, and asymptotes of a conic section."),
+                ],
+            },
+            "exponentials_logs_and_trig": {
+                "METHODS": [
+                    ("exponential", "exponential_equations", 2, "Solve an exponential equation involving e^{kx} for an exact value using \\log_e."),
+                    ("logarithmic", "logarithm_laws", 3, "Combine or solve a logarithmic equation using \\log_e laws."),
+                    ("trigonometric", "circular_functions", 3, "State exact period, amplitude, and range of a circular function."),
+                    ("trigonometric", "equation_solving", 3, "Solve a circular function equation over a radian domain such as [0, 2\\pi]."),
+                ],
+                "SPECIALIST": [
+                    ("inverse_circular", "inverse_circular_trig", 3, "Evaluate or solve an equation involving \\arcsin, \\arccos, or \\arctan."),
+                    ("trigonometric", "reciprocal_trig", 3, "Solve an equation involving \\sec, \\csc, or \\cot over a radian domain."),
+                    ("trigonometric", "compound_or_double_angle", 4, "Apply a double-angle or compound-angle identity to solve an equation."),
+                    ("trigonometric", "linear_trig_combination", 4, "Express a\\cos(x) + b\\sin(x) in R\\cos(x - \\alpha) form."),
+                ],
+            },
+            "integration": {
+                "METHODS": [
+                    ("indefinite", "antiderivative", 2, "Find an antiderivative of a polynomial, e^{kx}, or circular function."),
+                    ("definite", "definite_integral", 3, "Evaluate an exact definite integral over a closed interval."),
+                    ("definite", "area_calculation", 3, "Find the exact area bounded by a curve and the x-axis."),
+                    ("definite", "average_value", 3, "Calculate the exact average value of a function over [a, b]."),
+                ],
+                "SPECIALIST": [
+                    ("indefinite", "integration_by_substitution", 4, "Evaluate an integral using u-substitution."),
+                    ("indefinite", "integration_by_parts", 4, "Evaluate an integral such as \\int x e^{kx}\\,dx using integration by parts."),
+                    ("definite", "inverse_circular_integral", 3, "Evaluate a definite integral yielding \\sin^{-1} or \\tan^{-1}."),
+                    ("differential_equation", "differential_equation", 4, "Solve a separable first-order differential equation with an initial condition."),
+                ],
+            },
+            "probability_and_statistics": {
+                "METHODS": [
+                    ("discrete", "binomial_distribution", 3, "Find E(X), Var(X), or an exact probability for X \\sim \\operatorname{Bi}(n, p)."),
+                    ("continuous", "continuous_pdf", 3, "Find the normalising constant k for a continuous probability density function."),
+                    ("continuous", "normal_distribution", 3, "Use symmetry or Z-scores for a normal random variable N(\\mu, \\sigma^2)."),
+                    ("inferential", "statistical_inference", 3, "Compute a confidence interval for a population proportion p from \\hat{p}."),
+                ],
+                "SPECIALIST": [
+                    ("discrete", "linear_combination_of_rvs", 3, "Find E(aX + bY) and Var(aX - bY) for independent random variables X and Y."),
+                    ("inferential", "sample_mean_and_clt", 3, "Determine the distribution of the sample mean \\bar{X} using the Central Limit Theorem."),
+                    ("inferential", "confidence_interval_for_mean", 4, "Construct a 95% confidence interval for the population mean \\mu."),
+                    ("inferential", "hypothesis_testing", 4, "State H_0 and H_1 and evaluate a p-value for a hypothesis test."),
+                ],
+            },
+        }
+        if is_diff_topic:
+            pool = specialist_rotations if requested_track == "SPECIALIST" else methods_rotations
+        else:
+            pool = topic_rotations[topic_mod.TOPIC_SLUG][requested_track]
         if wanted_skill:
             matching_slots = [s for s in pool if wanted_skill in s[1].lower()]
             if matching_slots:
@@ -173,11 +230,7 @@ async def generate_practice_question(
             rel_hint, method_hint, target_marks, variety_cue = pool[
                 (start_offset + attempt) % len(pool)
             ]
-            track_scope_rule = (
-                diff_topic.build_track_instruction(requested_track, rel_hint, method_hint)
-                if is_diff_topic
-                else f"{requested_track} scope: extended {topic.lower()} rules permitted."
-            )
+            track_scope_rule = topic_mod.build_track_instruction(requested_track, rel_hint, method_hint)
             avoid_list = list(_RECENT_PROBLEMS)[-6:]
             avoid_line = (
                 "Do NOT repeat any of these recent expressions: " + "; ".join(avoid_list)
@@ -280,17 +333,17 @@ async def generate_practice_question(
             if not _is_mathematically_sound(question_text, question_latex):
                 continue
 
-            if is_diff_topic:
-                cls = diff_topic.classify(question_text, question_latex, exact_answer_latex)
-                print(
-                    f"[GEN] attempt={attempt + 1} got_track={cls.track} "
-                    f"skill={cls.rule_composition} latex={question_latex}",
-                    flush=True,
-                )
-                if cls.track != requested_track:
-                    continue
-                marks = cls.marks
+            cls = topic_mod.classify(question_text, question_latex, exact_answer_latex)
+            print(
+                f"[GEN] topic={topic_mod.TOPIC_SLUG} attempt={attempt + 1} got_track={cls.track} "
+                f"skill={cls.rule_composition} latex={question_latex}",
+                flush=True,
+            )
+            if cls.track != requested_track:
+                continue
+            marks = cls.marks
 
+            if is_diff_topic:
                 show_m = re.search(
                     r"show\s+that\s+\\\(\s*(?:\\frac\{dy\}\{dx\}|f'\(x\)|y')\s*=\s*(.*?)\\\)",
                     question_text,
