@@ -161,13 +161,13 @@ async def validate_stream(
             first_bad = next((s for s in steps_eval if not s.valid), None)
             if first_bad:
                 tutor_hint = (
-                    f"Check Step {first_bad.step_number} (\( {first_bad.latex} \)): "
+                    rf"Check Step {first_bad.step_number} (\( {first_bad.latex} \)): "
                     f"{first_bad.message}."
                 )
             elif ref_ans:
                 tutor_hint = (
                     f"Good progression through your calculus steps. "
-                    f"Compare your final line against \( {ref_ans} \) and ensure all parts of the question are answered."
+                    rf"Compare your final line against \( {ref_ans} \) and ensure all parts of the question are answered."
                 )
             else:
                 tutor_hint = "Check each differentiation step and confirm all parts of the prompt are answered."
@@ -175,8 +175,7 @@ async def validate_stream(
             is_correct, summary = check_final(
                 student_latex=ocr_data["final_answer_latex"],
                 target_latex=ref_ans,
-                curriculum=curriculum,
-            )
+                curriculum=curriculum,topic=str(locals().get("topic") or "differentiation"))
 
             detected_sub_skill = ""
             if diff_topic.TOPIC_FILTER_RE.search(topic or ""):

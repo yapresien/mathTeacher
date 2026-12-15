@@ -13,6 +13,7 @@ from app.services.llm_client import run_text_prompt
 from app.services.math_validator import parse_sympy, solve_reference_latex
 from app.utils.xml_parser import extract_tag
 from training.topics import get_topic_module
+from training.topics.assessment import build_assessment_prompt_block
 from training.topics.base import normalize_vce_log_notation
 
 router = APIRouter(tags=["Questions"])
@@ -231,6 +232,10 @@ async def generate_practice_question(
                 (start_offset + attempt) % len(pool)
             ]
             track_scope_rule = topic_mod.build_track_instruction(requested_track, rel_hint, method_hint)
+            assessment_rules = build_assessment_prompt_block(
+                topic_mod.TOPIC_SLUG,
+                str(locals().get("exam_type") or "EXAM_1"),
+            )
             avoid_list = list(_RECENT_PROBLEMS)[-6:]
             avoid_line = (
                 "Do NOT repeat any of these recent expressions: " + "; ".join(avoid_list)
@@ -246,6 +251,7 @@ async def generate_practice_question(
                 "You are an expert Grade 12 VCE Mathematics teacher and exam writer.\n"
                 "Always write natural logarithms as \\log_e(x) and exact values using surds, \\pi, and fractions.\n"
                 f"{track_scope_rule}\n"
+                f"{assessment_rules}\n"
                 f"Variety requirement: {variety_cue}\n"
                 f"{style_ref}\n"
                 f"{avoid_line}\n"

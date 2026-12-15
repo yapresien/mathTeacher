@@ -1,3 +1,5 @@
+from training.topics import get_topic_module
+from training.topics.assessment import get_assessment_rule
 import re
 from typing import List, Optional, Tuple
 import sympy as sp
@@ -122,10 +124,50 @@ def evaluate_steps(
 
     return feedback
 
+
+_DEDUCTION_MESSAGES = {
+    "missing_domain_restriction": "VCAA check: state the maximal or restricted domain in interval notation.",
+    "asymptote_not_equation": "VCAA check: write asymptotes as equations (e.g., x = a, y = b), not bare numbers.",
+    "missing_conjugate_root": "VCAA check: include complex conjugate roots for real-coefficient polynomials.",
+    "extraneous_log_root": "VCAA check: reject roots where the argument of \\log_e is <= 0.",
+    "degree_instead_of_radian": "VCAA check: give circular function solutions in radians.",
+    "decimal_in_exam1": "VCAA check: keep exact values (surds, π, fractions, or \\log_e) in Exam 1.",
+    "missing_inner_derivative": "VCAA check: multiply by the inner derivative when applying the chain rule.",
+    "omitted_implicit_dydx": "VCAA check: attach dy/dx to every differentiated y-term.",
+    "show_that_step_gap": "VCAA check: show each algebraic step explicitly in 'show that' questions.",
+    "missing_constant_of_integration": "VCAA check: include + c on indefinite antiderivatives.",
+    "unconverted_substitution_bounds": "VCAA check: update definite integral terminals after substitution.",
+    "signed_integral_as_area": "VCAA check: split signed regions at x-intercepts so area is non-negative.",
+    "missing_context_conclusion": "VCAA check: state a contextual conclusion after comparing the p-value.",
+    "sample_mean_sd_error": "VCAA check: use σ / sqrt(n) for the standard deviation of the sample mean.",
+    "premature_rounding": "VCAA check: retain full precision until the final rounding step.",
+}
+
+def _topic_deduction_note(topic: str, student_latex: str, target_latex: str) -> str:
+    slug = get_topic_module(topic).TOPIC_SLUG
+    checks = get_assessment_rule(slug).deduction_checks
+    s_txt = (student_latex or "").strip()
+    t_txt = (target_latex or "").strip()
+
+    if "missing_constant_of_integration" in checks:
+        if re.search(r"[+-]\s*c\b", t_txt, flags=re.IGNORECASE) and not re.search(
+            r"[+-]\s*c\b", s_txt, flags=re.IGNORECASE
+        ):
+            return _DEDUCTION_MESSAGES["missing_constant_of_integration"]
+    if "asymptote_not_equation" in checks:
+        if re.search(r"\b[xy]\s*=", t_txt) and "=" not in s_txt:
+            return _DEDUCTION_MESSAGES["asymptote_not_equation"]
+
+    for code in checks:
+        if code in _DEDUCTION_MESSAGES:
+            return _DEDUCTION_MESSAGES[code]
+    return ""
+
 def check_final(
     student_latex: str,
     target_latex: str,
     curriculum: str,
+    topic: str = "differentiation",
 ) -> Tuple[bool, str]:
     student_clean = re.sub(
         r"^(?:\\frac\{d[a-zA-Z]\}\{d[a-zA-Z]\}|[a-zA-Z]'\([a-zA-Z]\)|[a-zA-Z]')\s*=\s*",
@@ -146,6 +188,20 @@ def check_final(
 
     try:
         if sp.simplify(s_expr - t_expr) == 0:
+            if (
+                curriculum.upper() == "VCE"
+                and get_topic_module(topic).TOPIC_SLUG == "integration"
+                and re.search(r"[+-]\s*c\b", target_latex or "", flags=re.IGNORECASE)
+                and not re.search(r"[+-]\s*c\b", student_latex or "", flags=re.IGNORECASE)
+            ):
+                return False, _DEDUCTION_MESSAGES["missing_constant_of_integration"]
+            if (
+                curriculum.upper() == "VCE"
+                and get_topic_module(topic).TOPIC_SLUG == "functions_and_graphs"
+                and re.search(r"\b[xy]\s*=", target_latex or "")
+                and "=" not in (student_latex or "")
+            ):
+                return False, _DEDUCTION_MESSAGES["asymptote_not_equation"]
             if curriculum.upper() == "VCE" and s_expr.is_Float and not t_expr.is_Float:
                 return (
                     False,
@@ -158,6 +214,8 @@ def check_final(
             if diff <= 0.0005:
                 return True, "Correct! Matches within AP Calculus 3-decimal-place accuracy."
 
-        return False, "Not quite there yet — check the hint below to spot where it went off track."
+        note = _topic_deduction_note(topic, student_latex, target_latex) if curriculum.upper() == "VCE" else ""
+        base = "Not quite there yet — check the hint below to spot where it went off track."
+        return False, f"{base} {note}".strip()
     except Exception:
         return False, "Check the hint and worked solution below."
