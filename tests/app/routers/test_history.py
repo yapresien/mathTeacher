@@ -80,3 +80,60 @@ def test_history_filtering_analytics_and_recompute_endpoints(client, sample_work
     assert "3e^{3x}" in detail["tutor_hint"]
     assert client.delete(f"/history/{sub_id}").status_code == 200
     assert client.get(f"/history/{sub_id}").status_code == 404
+
+def test_retry_submission_tracks_attempt_number_and_parent_id(client, sample_work_jpeg, tmp_path, monkeypatch):
+    monkeypatch.setattr(history_db, "DB_PATH", tmp_path / "retry.db")
+    monkeypatch.setattr(history_db, "SUBMISSIONS_DIR", tmp_path / "subs")
+
+    ocr_bad = "<type>DIFFERENTIATION</type>\n<step>2x</step>\n<final>2x</final>"
+    with patch("app.routers.validation.run_vision_prompt", new=AsyncMock(return_value=ocr_bad)):
+        client.post(
+            "/validate-stream",
+            files={"image": ("a1.jpg", sample_work_jpeg, "image/jpeg")},
+            data={
+                "curriculum": "VCE",
+                "topic": "Differentiation",
+                "track": "METHODS",
+                "marks": "3",
+                "question_text": "Differentiate f(x) = x^3.",
+                "ground_truth_problem": "f(x) = x^3",
+                "ground_truth_latex": "3x^2",
+            },
+        )
+
+    first = client.get("/history").json()["items"][0]
+    assert first["attempt_number"] == 1
+
+    sample_work_jpeg.seek(0)
+    ocr_ok = "<type>DIFFERENTIATION</type>\n<step>3x^2</step>\n<final>3x^2</final>"
+    with patch("app.routers.validation.run_vision_prompt", new=AsyncMock(return_value=ocr_ok)):
+        client.post(
+            "/validate-stream",
+            files={"image": ("a2.jpg", sample_work_jpeg, "image/jpeg")},
+            data={
+                "curriculum": "VCE",
+                "topic": "Differentiation",
+                "track": "METHODS",
+                "marks": "3",
+                "attempt_number": "2",
+                "parent_submission_id": first["id"],
+                "question_text": "Differentiate f(x) = x^3.",
+                "ground_truth_problem": "f(x) = x^3",
+                "ground_truth_latex": "3x^2",
+            },
+        )
+
+    latest = client.get("/history").json()["items"][0]
+    assert latest["attempt_number"] == 2
+    assert latest["final_answer_correct"] is True
+    detail = client.get(f"/history/{latest['id']}").json()
+    assert detail["parent_submission_id"] == first["id"]
+
+def test_dashboard_and_whiteboard_routes_render(client):
+    r_dash = client.get("/")
+    assert r_dash.status_code == 200
+    assert "VCE MathMentor" in r_dash.text
+
+    r_wb = client.get("/whiteboard")
+    assert r_wb.status_code == 200
+    assert "boardCanvas" in r_wb.text

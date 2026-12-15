@@ -360,16 +360,37 @@ def get_analytics_report(topic: str = "") -> Dict[str, Any]:
     total_marks = sum(r["marks"] or 0 for r in rows)
     earned_marks = sum(r["marks_earned"] or 0 for r in rows)
 
-    by_skill: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    by_topic: Dict[str, Dict[str, Any]] = {}
+    by_skill: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
     by_mode: Dict[str, Dict[str, Any]] = {}
-    error_history: Dict[Tuple[str, str], List[Dict[str, Any]]] = defaultdict(list)
+    error_history: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = defaultdict(list)
 
     for r in rows:
+        top_name = (r["topic"] or "Differentiation").strip()
+        top_key = top_name.lower()
+        if top_key not in by_topic:
+            by_topic[top_key] = {
+                "topic": top_name,
+                "attempts": 0,
+                "correct": 0,
+                "marks": 0,
+                "marks_earned": 0,
+                "total_sec": 0,
+            }
+        t_rec = by_topic[top_key]
+        t_rec["attempts"] += 1
+        t_rec["marks"] += r["marks"] or 0
+        t_rec["marks_earned"] += r["marks_earned"] or 0
+        t_rec["total_sec"] += r["time_spent_sec"] or 0
+        if r["final_answer_correct"]:
+            t_rec["correct"] += 1
+
         skill = r["sub_skill"] or "general"
         trk = r["track"] or "METHODS"
-        sk_key = (skill, trk)
+        sk_key = (top_key, skill, trk)
         if sk_key not in by_skill:
             by_skill[sk_key] = {
+                "topic": top_name,
                 "sub_skill": skill,
                 "track": trk,
                 "attempts": 0,
@@ -407,7 +428,7 @@ def get_analytics_report(topic: str = "") -> Dict[str, Any]:
 
         err = r["error_code"] or "NONE"
         if not r["final_answer_correct"] and err != "NONE":
-            error_history[(skill, err)].append(
+            error_history[(top_key, skill, err)].append(
                 {
                     "id": r["id"],
                     "study_date": r["study_date"],
@@ -416,19 +437,21 @@ def get_analytics_report(topic: str = "") -> Dict[str, Any]:
             )
 
     repeated_mistakes = []
-    for (skill, err), occurrences in error_history.items():
+    for (top_k, skill, err), occurrences in error_history.items():
         clean_streak = max(
             0,
-            by_skill.get((skill, "METHODS"), {}).get("recent_streak", 0),
-            by_skill.get((skill, "SPECIALIST"), {}).get("recent_streak", 0),
+            by_skill.get((top_k, skill, "METHODS"), {}).get("recent_streak", 0),
+            by_skill.get((top_k, skill, "SPECIALIST"), {}).get("recent_streak", 0),
         )
         status = (
             "resolved"
             if clean_streak >= 2
             else ("recurring" if len(occurrences) >= 2 else "single")
         )
+        top_label = by_topic.get(top_k, {}).get("topic", top_k.title())
         repeated_mistakes.append(
             {
+                "topic": top_label,
                 "sub_skill": skill,
                 "error_code": err,
                 "repeat_count": len(occurrences),
@@ -448,6 +471,7 @@ def get_analytics_report(topic: str = "") -> Dict[str, Any]:
             "marks_earned": earned_marks,
             "mastery_pct": round((earned_marks / total_marks) * 100, 1) if total_marks else 0.0,
         },
+        "by_topic": sorted(by_topic.values(), key=lambda x: -x["attempts"]),
         "by_sub_skill": sorted(by_skill.values(), key=lambda x: -x["attempts"]),
         "by_session_mode": list(by_mode.values()),
         "repeated_mistakes": repeated_mistakes,

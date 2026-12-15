@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VCE MathMentor — Student Readiness Dashboard</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+  <link rel="stylesheet" href="/static/dashboard.css?v=2" />
+</head>
+<body>
+  <header class="dash-topbar">
+    <div class="dash-brand">
+      <span class="dash-logo">∑</span>
+      <div>
+        <h1>VCE MathMentor</h1>
+        <p>Methods &amp; Specialist Practice Studio</p>
+      </div>
+    </div>
+        <div class="role-switcher" role="tablist" aria-label="Dashboard View Role" style="display:flex;gap:4px;background:#161624;padding:4px;border-radius:10px;border:1px solid rgba(255,255,255,0.12);">
+      <button type="button" class="pill role-tab active" data-role="student">Student</button>
+      <button type="button" class="pill role-tab" data-role="teacher">Teacher</button>
+      <button type="button" class="pill role-tab" data-role="parent">Parent</button>
+    </div>
+    <div class="dash-launch-controls">
+      <select id="dashAnalyticsScope" title="Assessment Scope">
+        <option value="">All Topics (General)</option>
+        <option value="differentiation">Differentiation</option>
+        <option value="integration">Integration</option>
+        <option value="probability">Probability</option>
+        <option value="functions">Functions</option>
+      </select>
+
+      <select id="dashTopic" title="Topic">
+        <option value="differentiation">Differentiation</option>
+        <option value="integration">Integration</option>
+        <option value="probability">Probability</option>
+        <option value="functions">Functions</option>
+      </select>
+      <select id="dashTrack" title="Track">
+        <option value="METHODS">Methods</option>
+        <option value="SPECIALIST">Specialist</option>
+      </select>
+      <select id="dashMode" title="Session Mode">
+        <option value="practice">Practice</option>
+        <option value="drill">Drill Test</option>
+        <option value="sac">SAC Test</option>
+        <option value="mock_exam">Mock Exam</option>
+      </select>
+      <button type="button" id="startSessionBtn" class="btn-primary">Start Solving →</button>
+      <a href="/whiteboard" class="btn-secondary">Blank Whiteboard</a>
+    </div>
+  </header>
+
+  <main class="dash-container">
+    <!-- KPI Strip -->
+    <section class="kpi-grid" aria-label="Overall Readiness Metrics">
+      <div class="kpi-card">
+        <span class="kpi-label">Consequential Mastery</span>
+        <strong id="kpiMastery" class="kpi-value">—</strong>
+        <span id="kpiMarksSub" class="kpi-sub">0 / 0 marks earned</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">First-Time &amp; Retry Accuracy</span>
+        <strong id="kpiAccuracy" class="kpi-value">—</strong>
+        <span id="kpiSolvedSub" class="kpi-sub">0 / 0 problems solved</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Active Recurring Mistakes</span>
+        <strong id="kpiRecurring" class="kpi-value">0</strong>
+        <span class="kpi-sub">Patterns seen ≥ 2 times</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Recommended Next Focus</span>
+        <strong id="kpiFocusSkill" class="kpi-value-sm">All Skills Balanced</strong>
+        <button type="button" id="drillFocusBtn" class="btn-chip hidden">Drill Focus Area →</button>
+      </div>
+    </section>
+
+    <!-- Main 2-Column Grid -->
+    <div class="dash-grid">
+      <!-- Left Column: Recurring Mistakes & Sub-Skill Mastery -->
+      <section class="dash-panel">
+        <div class="panel-head">
+          <h2>Mistake Patterns &amp; Focus Areas</h2>
+          <button type="button" id="recomputeBtn" class="btn-ghost" title="Re-evaluate all raw submissions">↻ Recompute</button>
+        </div>
+        <div id="recurringList" class="stack-list">
+          <div class="empty-msg">Loading mistake patterns...</div>
+        </div>
+
+        <div class="panel-head" style="margin-top:20px;">
+          <h2>Sub-Skill Mastery Breakdown</h2>
+        </div>
+        <div id="skillList" class="stack-list">
+          <div class="empty-msg">Loading skill metrics...</div>
+        </div>
+      </section>
+
+      <!-- Right Column: Recent Submissions & Handwork Replay -->
+      <section class="dash-panel">
+        <div class="panel-head">
+          <h2>Recent Submissions &amp; Handwork</h2>
+          <div class="filter-pills">
+            <button type="button" class="pill active" data-filter="all">All</button>
+            <button type="button" class="pill" data-filter="incorrect">Needs Review</button>
+            <button type="button" class="pill" data-filter="correct">Solved</button>
+          </div>
+        </div>
+        <div id="recentSubmissions" class="submission-cards">
+          <div class="empty-msg">Loading recent submissions...</div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/static/dashboard.js?v=3"></script>
+</body>
+</html>

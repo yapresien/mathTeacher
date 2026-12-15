@@ -42,3 +42,22 @@ def test_generate_question_rejects_repeated_expressions_across_clicks(client):
     assert r1.json()["question_latex"] == r"y = e^{2x} \sin(3x)"
     assert r2.json()["question_latex"] == r"y = x^3 \log_e(2x)"
     assert r1.json()["question_latex"] != r2.json()["question_latex"]
+
+def test_generate_question_rejects_singular_evaluation_point(client):
+    # Attempt 1 has singular f'(1) on (x^2 - 1)^(2/3); Attempt 2 is valid
+    mock_outputs = [
+        "<marks>3</marks>\n<text>Given \\( f(x) = (x^2 - 1)^{2/3} \\), find \\( f'(1) \\).</text>\n<latex>f(x) = (x^2 - 1)^{2/3}</latex>\n<answer>2</answer>",
+        "<marks>3</marks>\n<text>Find the gradient of \\( y = x^3 - 4x \\) at \\( x = 2 \\).</text>\n<latex>y = x^3 - 4x</latex>\n<answer>8</answer>",
+    ]
+    with patch("app.routers.questions.run_text_prompt", new=AsyncMock(side_effect=mock_outputs)):
+        resp = client.post(
+            "/generate-question",
+            data={
+                "board": "VCE",
+                "topic": "Differentiation",
+                "track": "METHODS",
+                "target_sub_skill": "power_and_linearity",
+            },
+        )
+    assert resp.status_code == 200
+    assert resp.json()["question_latex"] == "y = x^3 - 4x"

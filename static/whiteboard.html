@@ -6,7 +6,7 @@
   <title>Whiteboard — Live Session</title>
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
-  <link rel="stylesheet" href="/static/whiteboard.css?v=41">
+  <link rel="stylesheet" href="/static/whiteboard.css?v=43">
 
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
@@ -16,7 +16,8 @@
 
   <!-- ========== TOP BAR ========== -->
   <div class="topbar">
-    <select id="topicSelect">
+    <a href="/" title="Back to Student Dashboard" style="padding:7px 12px;border-radius:8px;border:1px solid rgba(255,255,255,0.14);background:#2a2a3c;color:#eee;text-decoration:none;font-size:0.86rem;font-weight:600;">← Dashboard</a>
+      <select id="topicSelect">
       <option value="differentiation">Differentiation</option>
       <option value="integration">Integration</option>
       <option value="probability">Probability</option>
@@ -157,9 +158,9 @@
     </div>
   </div>
 
-  <script src="/static/whiteboard.js?v=41"></script>
+  <script src="/static/whiteboard.js?v=43"></script>
   <script src="/static/math-ui.js?v=25"></script>
-  <script src="/static/whiteboard-app.js?v=41"></script>
+  <script src="/static/whiteboard-app.js?v=43"></script>
   <script>
     (function () {
       const rail = document.getElementById('sideToolbar');
@@ -173,7 +174,7 @@
   </script>
   <script src="/static/right-pane.js?v=25"></script>
 </div>
-<script src="/static/history.js?v=41"></script>
+<script src="/static/history.js?v=43"></script>
 
 </body>
 </html>

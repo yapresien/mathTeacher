@@ -1,3 +1,5 @@
+let currentAttemptNumber = 1;
+let currentParentSubmissionId = '';
 let questionStartedAt = Date.now();
 let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
 /* =========================================================================
@@ -7,6 +9,8 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
   "use strict";
 
   let activeGroundTruthLatex = "";
+      currentAttemptNumber = 1;
+      currentParentSubmissionId = "";
   let currentGeneratedProblemLatex = "";
   let currentProblemLatex = "";
   let timerId = null;
@@ -136,6 +140,8 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
     formData.append("undo_count", String(telem.undoCount || 0));
     formData.append("erase_count", String(telem.eraseCount || 0));
     formData.append("input_device", telem.lastInputDevice || "unknown");
+    formData.append("attempt_number", String(currentAttemptNumber));
+    formData.append("parent_submission_id", currentParentSubmissionId);
     formData.append("image", blob, "work.jpg");
     formData.append("curriculum", document.getElementById("curriculum").value);
 
@@ -383,4 +389,99 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
       showActionPrompt('Sheet cleared — loading next question...', 2200);
     }
   }, true);
+})();
+
+
+window.loadProblemOntoWhiteboard = function (item) {
+  if (!item) return;
+  const qBox = document.getElementById("generatedQuestionBox");
+  const topicEl = document.getElementById("topicSelect");
+  const trackEl = document.getElementById("trackSelect");
+  const examEl = document.getElementById("examTypeSelect");
+
+  if (topicEl && item.topic) topicEl.value = item.topic.toLowerCase();
+  if (trackEl && item.track) trackEl.value = item.track.toUpperCase();
+  if (examEl && item.exam_type) examEl.value = item.exam_type;
+
+  const marks = item.marks || 3;
+  const nextAttempt = (item.attempt_number || 1) + 1;
+  currentAttemptNumber = nextAttempt;
+  currentParentSubmissionId = item.id || "";
+
+  document.getElementById("genExamBadge").textContent =
+    (item.exam_type || "Practice") + " · Attempt #" + nextAttempt;
+  document.getElementById("genMarksBadge").textContent =
+    marks + (marks === 1 ? " mark" : " marks");
+
+  const qText = item.question_text || ("Solve: \\( " + (item.question_latex || "") + " \\)");
+  if (window.renderMixedText) {
+    window.renderMixedText(document.getElementById("genQuestionText"), qText);
+  } else {
+    document.getElementById("genQuestionText").textContent = qText;
+  }
+
+  const mathEl = document.getElementById("genQuestionMath");
+  if (mathEl) {
+    if (item.question_latex && window.renderDualMath) {
+      mathEl.classList.remove("hidden");
+      window.renderDualMath(mathEl, item.question_latex);
+    } else {
+      mathEl.innerHTML = "";
+      mathEl.classList.add("hidden");
+    }
+  }
+
+  activeGroundTruthLatex = item.reference_solution_latex || "";
+  currentGeneratedProblemLatex = item.question_latex || "";
+  if (qBox) qBox.classList.remove("hidden");
+
+  document.body.classList.remove("pane-open", "left-pane-open", "left-pane-expanded");
+  if (window.Whiteboard && typeof window.Whiteboard.clear === "function") {
+    window.Whiteboard.clear();
+  }
+  questionStartedAt = Date.now();
+};
+
+
+// Boot whiteboard from Dashboard URL params (?retry=<id> or ?topic=...&skill=...&auto=1)
+(function () {
+  let pendingTargetSubSkill = '';
+  const origFetch = window.fetch;
+  window.fetch = function (input, init) {
+    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    if (url.includes('/generate-question') && init && init.body instanceof FormData && pendingTargetSubSkill) {
+      init.body.set('target_sub_skill', pendingTargetSubSkill);
+      pendingTargetSubSkill = '';
+    }
+    return origFetch.apply(this, arguments);
+  };
+
+  window.addEventListener('DOMContentLoaded', async () => {
+    const params = new URLSearchParams(window.location.search);
+    const retryId = params.get('retry');
+    if (retryId) {
+      const res = await fetch('/history/' + encodeURIComponent(retryId));
+      if (res.ok) {
+        const item = await res.json();
+        if (typeof window.loadProblemOntoWhiteboard === 'function') {
+          window.loadProblemOntoWhiteboard(item);
+        }
+      }
+      return;
+    }
+
+    const topic = params.get('topic');
+    const track = params.get('track');
+    const mode = params.get('mode');
+    const skill = params.get('skill');
+    const auto = params.get('auto');
+
+    if (topic && document.getElementById('topicSelect')) document.getElementById('topicSelect').value = topic;
+    if (track && document.getElementById('trackSelect')) document.getElementById('trackSelect').value = track;
+    if (mode && document.getElementById('sessionModeSelect')) document.getElementById('sessionModeSelect').value = mode;
+    if (skill) pendingTargetSubSkill = skill;
+    if (auto === '1' && document.getElementById('genQuestionBtn')) {
+      document.getElementById('genQuestionBtn').click();
+    }
+  });
 })();

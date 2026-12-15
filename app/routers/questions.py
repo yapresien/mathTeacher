@@ -1,7 +1,11 @@
+from collections import deque
+import random
 import re
 import traceback
+from typing import Optional
 from fastapi import APIRouter, Form, HTTPException
 import sympy as sp
+from app.config import REASONING_MODEL
 from app.curriculum_profiles import get_board_profile
 from app.schemas import GeneratedQuestion
 from app.services.bank_retriever import load_exemplars
@@ -11,38 +15,13 @@ from app.utils.xml_parser import extract_tag
 from training.topics import differentiation as diff_topic
 from training.topics.base import normalize_vce_log_notation
 
-from collections import deque
-import random
-
 router = APIRouter(tags=["Questions"])
 _RECENT_PROBLEMS: deque[str] = deque(maxlen=16)
 
-TEACHER_GEN_PROMPT = r"""
-You are an expert Grade 12 Mathematics teacher and exam writer for {board_name}.
-Write ONE brand-new, original practice question matching the exact syllabus depth,
-mark value, and style of the curriculum.
-
-Write ONLY the unsolved question prompt in <text> (1-2 sentences, ending with what the student must find or show; do NOT include the differentiation steps or final answer in <text>).
-
-Track & Scope Rules:
-{track_scope_rule}
-
-Board Notation Rules:
-{notation_rules}
-
-Pedagogy & Exam Style:
-{pedagogy_notes}
-
-{exemplar_block}
-
-Reply using ONLY these exact XML tags (no JSON, no markdown):
-<marks>3</marks>
-<text>Differentiate \( f(x) = e^{{2x}} \sin(3x) \) with respect to \( x \).</text>
-<latex>f(x) = e^{{2x}} \sin(3x)</latex>
-<answer>f'(x) = e^{{2x}}(2\sin(3x) + 3\cos(3x))</answer>
-
-CRITICAL: Write a brand-new math problem inside <text>, <latex>, and <answer>. Never repeat the example above.
-"""
+MULTI_PART_RE = re.compile(
+    r"\b(?:in\s+the\s+following\s+cases|for\s+each\s+of\s+the\s+following|differentiate\s+the\s+following)\b",
+    flags=re.IGNORECASE,
+)
 
 QUESTION_ACTION_RE = re.compile(
     r"\b(?:find|show|prove|differentiate|determine|calculate|evaluate|state|verify|obtain|deduce|hence|express)\b|\?",
@@ -67,6 +46,47 @@ def _leaks_answer(candidate_latex: str, answer_latex: str) -> bool:
     parts = [p for p in re.split(r";|,|\\text\{and\}|\\quad", ans) if len(p) >= 4]
     return cand in parts
 
+def _is_mathematically_sound(question_text: str, question_latex: str) -> bool:
+    """Reject singular evaluation points (x = a, f'(a), point (a, b)) or unparseable functions."""
+    if not question_latex or "=" not in question_latex:
+        return True
+    lhs, rhs = question_latex.split("=", 1)
+    lhs_s = lhs.strip()
+    if not re.fullmatch(r"(?:y|[a-zA-Z]\(x\))", lhs_s):
+        return True
+
+    expr = parse_sympy(rhs)
+    if expr is None:
+        return False
+
+    x = sp.Symbol("x")
+    try:
+        deriv = sp.diff(expr, x)
+    except Exception:
+        return False
+
+    pt_patterns = [
+        r"\bx\s*=\s*([-+]?\d+(?:/\d+)?)",
+        r"\b[a-zA-Z]\s*'\s*\(\s*([-+]?\d+(?:/\d+)?)\s*\)",
+        r"\bpoint\s*\\?\(?\s*([-+]?\d+(?:/\d+)?)\s*,",
+    ]
+    for pat in pt_patterns:
+        for raw_pt in re.findall(pat, question_text):
+            pt_val = parse_sympy(raw_pt)
+            if pt_val is None:
+                continue
+            try:
+                sub_val = sp.simplify(deriv.subs(x, pt_val))
+                if (
+                    sub_val.has(sp.zoo, sp.oo, -sp.oo, sp.nan)
+                    or sub_val.is_finite is not True
+                    or sub_val.is_real is not True
+                ):
+                    return False
+            except Exception:
+                return False
+    return True
+
 @router.post("/generate-question", response_model=GeneratedQuestion)
 async def generate_practice_question(
     board: str = Form("VCE"),
@@ -74,17 +94,21 @@ async def generate_practice_question(
     track: str = Form("METHODS"),
     exam_type: str = Form("Exam 1 (Tech-Free)"),
     difficulty: str = Form("Medium"),
+    target_sub_skill: Optional[str] = Form(""),
 ) -> GeneratedQuestion:
-    """Generate a syllabus-aligned question enforcing METHODS vs SPECIALIST boundaries."""
+    """Generate a syllabus-aligned question enforcing track boundaries & SymPy soundness."""
     try:
         board_id = board.upper()
         requested_track = (
             track.upper() if track.upper() in {"METHODS", "SPECIALIST"} else "METHODS"
         )
         is_diff_topic = bool(diff_topic.TOPIC_FILTER_RE.search(topic))
-        profile = get_board_profile(board_id)
-        from app.config import REASONING_MODEL
-        print(f"[GEN] model={REASONING_MODEL} board={board_id} topic={topic} track={requested_track} exam={exam_type}", flush=True)
+        wanted_skill = (target_sub_skill or "").strip().lower()
+        print(
+            f"[GEN] model={REASONING_MODEL} board={board_id} topic={topic} "
+            f"track={requested_track} skill={wanted_skill or 'auto'} exam={exam_type}",
+            flush=True,
+        )
 
         raw_exemplars = load_exemplars(
             board=board_id, topic=topic, exam_type=exam_type, limit=24
@@ -92,7 +116,9 @@ async def generate_practice_question(
         exemplars = []
         for ex in raw_exemplars:
             q_t = ex.get("question_text", "")
-            if not QUESTION_ACTION_RE.search(q_t):
+            q_l = ex.get("question_latex", "")
+            q_a = ex.get("exact_answer_latex", "")
+            if not QUESTION_ACTION_RE.search(q_t) or MULTI_PART_RE.search(q_t):
                 continue
             if re.search(
                 r"\b(?:Differentiating|Integrating|Replacing\s+x\s+by)\b",
@@ -101,32 +127,16 @@ async def generate_practice_question(
             ):
                 continue
             if is_diff_topic:
-                ex_cls = diff_topic.classify(
-                    q_t,
-                    ex.get("question_latex", ""),
-                    ex.get("exact_answer_latex", ""),
-                )
+                ex_cls = diff_topic.classify(q_t, q_l, q_a)
                 if ex_cls.track != requested_track:
                     continue
+                if wanted_skill and wanted_skill not in ex_cls.rule_composition.lower():
+                    continue
+            if not _is_mathematically_sound(q_t, _strip_delimiters(q_l)):
+                continue
             exemplars.append(ex)
             if len(exemplars) >= 3:
                 break
-
-        if exemplars:
-            examples_text = "\n\n".join(
-                f"Textbook Example {i + 1} ({ex.get('sub_skill', '')}):\n"
-                f"Prompt: {ex.get('question_text')}\n"
-                f"Math: {ex.get('question_latex')}\n"
-                f"Answer: {ex.get('exact_answer_latex')}"
-                for i, ex in enumerate(exemplars)
-            )
-            exemplar_block = (
-                "Reference Textbook Examples (use these as structural & difficulty templates, "
-                "but invent NEW functions, numbers, and wording so the student gets a fresh problem):\n"
-                f"{examples_text}"
-            )
-        else:
-            exemplar_block = "Create an authentic exam-standard problem for this topic."
 
         methods_rotations = [
             ("explicit", "chain_rule", 2, "Use an exponential or circular composite function like e^{ax^2+b} or \\sin(ax+b)."),
@@ -142,9 +152,17 @@ async def generate_practice_question(
             ("parametric", "parametric_derivative", 4, "Define x(t) and y(t) using polynomials, trig, or e^t and find dy/dx in terms of t."),
             ("explicit", "variable_base_and_exponent", 4, "Use logarithmic differentiation on a variable base raised to a variable power u(x)^{v(x)}."),
         ]
-        pool = specialist_rotations if (is_diff_topic and requested_track == "SPECIALIST") else methods_rotations
-        start_offset = random.randrange(len(pool))
+        pool = (
+            specialist_rotations
+            if (is_diff_topic and requested_track == "SPECIALIST")
+            else methods_rotations
+        )
+        if wanted_skill:
+            matching_slots = [s for s in pool if wanted_skill in s[1].lower()]
+            if matching_slots:
+                pool = matching_slots
 
+        start_offset = random.randrange(len(pool))
         marks = 3
         question_text = ""
         question_latex = ""
@@ -152,7 +170,9 @@ async def generate_practice_question(
         matched_candidate = None
 
         for attempt in range(4):
-            rel_hint, method_hint, target_marks, variety_cue = pool[(start_offset + attempt) % len(pool)]
+            rel_hint, method_hint, target_marks, variety_cue = pool[
+                (start_offset + attempt) % len(pool)
+            ]
             track_scope_rule = (
                 diff_topic.build_track_instruction(requested_track, rel_hint, method_hint)
                 if is_diff_topic
@@ -160,16 +180,23 @@ async def generate_practice_question(
             )
             avoid_list = list(_RECENT_PROBLEMS)[-6:]
             avoid_line = (
-                "Do NOT repeat or closely copy any of these recent functions: " + "; ".join(avoid_list)
-                if avoid_list else ""
+                "Do NOT repeat any of these recent expressions: " + "; ".join(avoid_list)
+                if avoid_list
+                else ""
+            )
+            style_ref = (
+                f"Style reference (invent completely new functions & numbers): {exemplars[attempt % len(exemplars)].get('question_text', '')}"
+                if exemplars
+                else ""
             )
             system_prompt = (
-                "You are an expert Grade 12 Mathematics teacher and exam writer.\n"
+                "You are an expert Grade 12 VCE Mathematics teacher and exam writer.\n"
                 "Always write natural logarithms as \\log_e(x) and exact values using surds, \\pi, and fractions.\n"
                 f"{track_scope_rule}\n"
                 f"Variety requirement: {variety_cue}\n"
+                f"{style_ref}\n"
                 f"{avoid_line}\n"
-                "Write ONLY the unsolved question prompt in <text> (1-2 sentences, inline math inside \\( ... \\)).\n"
+                "Write ONLY ONE unsolved single-part question in <text> (1-2 sentences, inline math inside \\( ... \\)).\n"
                 "Reply using ONLY <marks>, <text>, <latex>, and <answer> XML tags."
             )
             user_prompt = (
@@ -183,13 +210,12 @@ async def generate_practice_question(
             raw_output = await run_text_prompt(
                 system_prompt=system_prompt,
                 user_text=user_prompt,
-                temperature=0.65 + (0.08 * attempt),
+                temperature=0.62 + (0.08 * attempt),
                 max_tokens=900,
             )
 
-            print(f"[GEN-RAW] attempt={attempt+1} len={len(raw_output)} raw={raw_output[:200]!r}", flush=True)
-            marks_raw = extract_tag(raw_output, "marks", "3")
-            marks = int(re.sub(r"\D", "", marks_raw) or 3)
+            marks_raw = extract_tag(raw_output, "marks", str(target_marks))
+            marks = int(re.sub(r"\D", "", marks_raw) or target_marks)
 
             question_text = extract_tag(raw_output, "text", "")
             question_text = re.sub(
@@ -202,10 +228,13 @@ async def generate_practice_question(
                 flags=re.IGNORECASE,
             )[0].strip()
 
-            if "question prompt with any inline math" in question_text.lower():
-                continue
-            if not question_text or not QUESTION_ACTION_RE.search(question_text):
-                print(f"[GEN-TEXT-SKIP] attempt={attempt+1} raw={raw_output[:160]!r}", flush=True)
+            if (
+                "question prompt with any inline math" in question_text.lower()
+                or MULTI_PART_RE.search(question_text)
+                or MULTI_PART_RE.search(raw_output)
+                or not question_text
+                or not QUESTION_ACTION_RE.search(question_text)
+            ):
                 continue
 
             question_latex = _strip_delimiters(extract_tag(raw_output, "latex"))
@@ -216,36 +245,47 @@ async def generate_practice_question(
                 question_latex = normalize_vce_log_notation(question_latex)
                 exact_answer_latex = normalize_vce_log_notation(exact_answer_latex)
 
-            if _leaks_answer(question_latex, exact_answer_latex):
-                inline_exprs = re.findall(
-                    r"\\\((.*?)\\\)|\$([^$]+)\$", question_text, flags=re.DOTALL
-                )
-                given_candidates = [
-                    _strip_delimiters(a or b)
-                    for a, b in inline_exprs
-                    if (a or b).strip() and not _leaks_answer(a or b, exact_answer_latex)
-                ]
-                question_latex = given_candidates[0] if given_candidates else ""
-
-            has_inline_math = bool(re.search(r"\\\(.*?\\\)|\$[^$]+\$", question_text))
-            if not question_latex and has_inline_math:
+            inline_matches = [
+                _strip_delimiters(a or b)
                 for a, b in re.findall(
                     r"\\\((.*?)\\\)|\$([^$]+)\$", question_text, flags=re.DOTALL
-                ):
-                    cand = _strip_delimiters(a or b)
-                    if cand and not _leaks_answer(cand, exact_answer_latex):
-                        question_latex = cand
-                        break
+                )
+                if (a or b).strip() and not _leaks_answer(a or b, exact_answer_latex)
+            ]
+
+            if _leaks_answer(question_latex, exact_answer_latex):
+                question_latex = inline_matches[0] if inline_matches else ""
+
+            is_trivial_token = bool(
+                re.fullmatch(
+                    r"[a-zA-Z](?:\s*=\s*[-+0-9./\\pi]+)?", (question_latex or "").strip()
+                )
+            )
+            if is_trivial_token:
+                curve_cands = [
+                    c
+                    for c in inline_matches
+                    if not re.fullmatch(r"[a-zA-Z](?:\s*=\s*[-+0-9./\\pi]+)?", c)
+                    and len(c) >= 4
+                ]
+                if curve_cands:
+                    question_latex = curve_cands[0]
+
+            if not question_latex and inline_matches:
+                question_latex = inline_matches[0]
 
             if not question_latex or not exact_answer_latex:
-                print(f"[GEN-SKIP] attempt={attempt+1} q_latex={question_latex!r} ans={exact_answer_latex!r} raw={raw_output[:160]!r}")
+                continue
+
+            if not _is_mathematically_sound(question_text, question_latex):
                 continue
 
             if is_diff_topic:
                 cls = diff_topic.classify(question_text, question_latex, exact_answer_latex)
                 print(
                     f"[GEN] attempt={attempt + 1} got_track={cls.track} "
-                    f"reasons={cls.promoted_reasons} latex={question_latex}", flush=True
+                    f"skill={cls.rule_composition} latex={question_latex}",
+                    flush=True,
                 )
                 if cls.track != requested_track:
                     continue
@@ -269,24 +309,17 @@ async def generate_practice_question(
 
             if _norm_math(question_latex) in _RECENT_PROBLEMS:
                 continue
+
             matched_candidate = (marks, question_text, question_latex, exact_answer_latex)
             break
 
         if matched_candidate:
             marks, question_text, question_latex, exact_answer_latex = matched_candidate
         elif exemplars:
-            valid_fb = None
-            for fb in exemplars:
-                fb_t = fb.get("question_text", "")
-                fb_l = _strip_delimiters(fb.get("question_latex", ""))
-                fb_a = _strip_delimiters(fb.get("exact_answer_latex", ""))
-                if is_diff_topic and diff_topic.classify(fb_t, fb_l, fb_a).track != requested_track:
-                    continue
-                valid_fb = (fb_t, fb_l, fb_a)
-                break
-            if not valid_fb:
-                raise ValueError(f"Could not generate a valid {requested_track} question after 4 attempts.")
-            question_text, question_latex, exact_answer_latex = valid_fb
+            fb = exemplars[0]
+            question_text = fb.get("question_text", question_text)
+            question_latex = _strip_delimiters(fb.get("question_latex", ""))
+            exact_answer_latex = _strip_delimiters(fb.get("exact_answer_latex", ""))
         else:
             raise ValueError(
                 f"Could not generate a valid {requested_track} question after 4 attempts."

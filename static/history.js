@@ -167,7 +167,7 @@
           <h3>${item.question_text || ''}</h3>
           ${item.question_latex ? `<div>$$ ${item.question_latex} $$</div>` : ''}
         </div>
-        <button type="button" class="hist-del-btn" id="histDeleteBtn">Delete</button>
+        <div style="display:flex;gap:6px;flex-shrink:0;"><button type="button" class="hist-retry-btn" id="histRetryBtn" style="padding:4px 10px;border:1px solid #93c5fd;background:#eff6ff;color:#1d4ed8;border-radius:6px;cursor:pointer;font-size:0.72rem;font-weight:700;">↻ Retry Problem</button><button type="button" class="hist-del-btn" id="histDeleteBtn">Delete</button></div>
       </div>
 
       <div class="hist-section">
@@ -194,6 +194,15 @@
     `;
 
     renderMath(detailEl);
+
+    const retryBtn = document.getElementById('histRetryBtn');
+    if (retryBtn) {
+      retryBtn.addEventListener('click', () => {
+        if (typeof window.loadProblemOntoWhiteboard === 'function') {
+          window.loadProblemOntoWhiteboard(item);
+        }
+      });
+    }
 
     const delBtn = document.getElementById('histDeleteBtn');
     if (delBtn) {

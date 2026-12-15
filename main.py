@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from app.routers import validation, questions
+from app.routers import history, questions, validation
 
 app = FastAPI(title="MathMentor AI — VCE & AP Calculus Platform")
 
@@ -22,15 +22,19 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 @app.middleware("http")
 async def no_cache_dev(request, call_next):
     response = await call_next(request)
-    if request.url.path == "/" or request.url.path.startswith("/static"):
+    if request.url.path in {"/", "/whiteboard"} or request.url.path.startswith("/static"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return response
 
 @app.get("/")
-async def serve_ui():
-    return FileResponse("index.html")
+async def dashboard_view():
+    return FileResponse("static/dashboard.html")
 
-from app.routers import history
+
+@app.get("/whiteboard")
+async def whiteboard_view():
+    return FileResponse("static/whiteboard.html")
+
 app.include_router(validation.router)
 app.include_router(history.router)
 app.include_router(questions.router)

@@ -16,3 +16,10 @@ def sample_work_jpeg() -> io.BytesIO:
     img.save(buf, format="JPEG")
     buf.seek(0)
     return buf
+
+@pytest.fixture(autouse=True)
+def isolate_history_storage(tmp_path, monkeypatch):
+    from app.services import history_db
+
+    monkeypatch.setattr(history_db, "DB_PATH", tmp_path / "isolated_history.db")
+    monkeypatch.setattr(history_db, "SUBMISSIONS_DIR", tmp_path / "isolated_subs")
