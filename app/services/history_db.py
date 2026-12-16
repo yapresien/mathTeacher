@@ -74,6 +74,18 @@ def init_db() -> None:
         for col, ddl in EXTRA_COLUMNS.items():
             if col not in existing:
                 conn.execute(f"ALTER TABLE submissions ADD COLUMN {col} {ddl}")
+        # Layer-3 whiteboard draft store: survives browser storage loss, so an
+        # accidental reset / crash / reload never costs unsubmitted work.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS drafts (
+                draft_id TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                saved_at REAL NOT NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
 
 def detect_question_type(question_text: str, sub_skill: str) -> str:
     qt = (question_text or "").lower()
@@ -476,6 +488,73 @@ def get_analytics_report(topic: str = "") -> Dict[str, Any]:
         "by_session_mode": list(by_mode.values()),
         "repeated_mistakes": repeated_mistakes,
     }
+
+def upsert_draft(draft_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Store (or replace) a whiteboard draft. Returns the stored envelope."""
+    init_db()
+    saved_at = payload.get("savedAt") if isinstance(payload.get("savedAt"), (int, float)) else None
+    if saved_at is None:
+        import time as _time
+
+        saved_at = _time.time() * 1000
+    payload = {**payload, "draftId": draft_id, "savedAt": saved_at}
+    with _connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO drafts (draft_id, payload_json, saved_at) VALUES (?, ?, ?)
+            ON CONFLICT(draft_id) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                saved_at = excluded.saved_at,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (draft_id, json.dumps(payload), float(saved_at)),
+        )
+        # Retention: archived workspaces are kept, but bound the store to the
+        # newest 20 drafts so it cannot grow without limit.
+        conn.execute(
+            """
+            DELETE FROM drafts WHERE draft_id NOT IN (
+                SELECT draft_id FROM drafts ORDER BY saved_at DESC LIMIT 20
+            )
+            """
+        )
+    return payload
+
+
+def get_draft(draft_id: str) -> Optional[Dict[str, Any]]:
+    init_db()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT payload_json FROM drafts WHERE draft_id = ?", (draft_id,)
+        ).fetchone()
+    if not row:
+        return None
+    try:
+        return json.loads(row["payload_json"])
+    except (ValueError, TypeError):
+        return None
+
+
+def get_latest_draft() -> Optional[Dict[str, Any]]:
+    init_db()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT payload_json FROM drafts ORDER BY saved_at DESC LIMIT 1"
+        ).fetchone()
+    if not row:
+        return None
+    try:
+        return json.loads(row["payload_json"])
+    except (ValueError, TypeError):
+        return None
+
+
+def delete_draft(draft_id: str) -> bool:
+    init_db()
+    with _connect() as conn:
+        cur = conn.execute("DELETE FROM drafts WHERE draft_id = ?", (draft_id,))
+    return cur.rowcount > 0
+
 
 def delete_submission(sub_id: str) -> bool:
     init_db()

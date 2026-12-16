@@ -15,6 +15,13 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
   let currentProblemLatex = "";
   let timerId = null;
 
+  // Lets autosave/recovery restore the exact question (ground-truth fields
+  // live in this closure).
+  window.__wbSetQuestion = function (groundTruth, problemLatex) {
+    activeGroundTruthLatex = groundTruth || "";
+    currentGeneratedProblemLatex = problemLatex || "";
+  };
+
   const genQuestionBtn = document.getElementById("genQuestionBtn");
   const submitBtn = document.getElementById("submitBtn");
   const resultsPanel = document.getElementById("resultsPanel");
@@ -24,10 +31,14 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
   if (resetBtn) {
     resetBtn.addEventListener("click", function () {
       if (window.Whiteboard && window.Whiteboard.isEmpty()) return;
-      const ok = confirm("Clear the sheet? This cannot be undone after clearing.");
+      const ok = confirm("Clear the sheet? Your work is autosaved — you can undo this reset right after.");
       if (!ok) return;
+      // clear() parks the full state in Whiteboard's lastClearedOps slot and
+      // the autosave layer keeps the keyed draft, so this reset is undoable
+      // even after a reload/crash (see __wbOfferUndoReset below).
       window.Whiteboard.clear();
       questionStartedAt = Date.now();
+      if (window.__wbOfferUndoReset) window.__wbOfferUndoReset();
     });
   }
 
@@ -166,6 +177,7 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
       currentGeneratedProblemLatex = qData.question_latex || "";
       document.getElementById("curriculum").value = "VCE";
       qBox.classList.remove("hidden");
+      if (window.__wbNewQuestion) window.__wbNewQuestion(qData);
     } catch (err) {
       alert("Question generator error: " + err.message);
     } finally {
@@ -180,6 +192,9 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
      ========================================================================= */
   submitBtn.addEventListener("click", async function () {
     submitBtn.disabled = true;
+    // Submission always captures the Main sheet, even if the student is
+    // currently looking at a rough stage.
+    if (window.__wbEnsureMainActive) window.__wbEnsureMainActive();
     let blob;
     try {
       blob = await window.Whiteboard.getCroppedJpeg(0.8);
@@ -190,7 +205,7 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
     }
     if (!blob) {
       submitBtn.disabled = false;
-      alert("Nothing to submit — the sheet looks empty.");
+      alert("Nothing to submit — the sheet looks empty, or there is no ink inside the answer region.");
       return;
     }
 
@@ -336,6 +351,9 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
               stepsList.appendChild(row);
             });
           } else if (type === "part3_verdict") {
+            // Submitted: archive the workspace (rough sheets stay intact for
+            // correction/review) instead of purging the draft.
+            if (window.__wbMarkSubmitted) window.__wbMarkSubmitted();
             document.getElementById("progressBar").style.width = "100%";
             const banner = document.getElementById("statusBanner");
             banner.className =
@@ -432,9 +450,11 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
       bypassAutoSubmit = false;
       return;
     }
-    const hasInk = window.Whiteboard && typeof window.Whiteboard.isEmpty === 'function'
-      ? !window.Whiteboard.isEmpty()
-      : false;
+    const hasInk = window.__wbHasMainInk
+      ? window.__wbHasMainInk()
+      : (window.Whiteboard && typeof window.Whiteboard.isEmpty === 'function'
+        ? !window.Whiteboard.isEmpty()
+        : false);
 
     if (hasInk && !sheetSubmitted) {
       e.stopImmediatePropagation();
@@ -444,6 +464,15 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
 
       submitBtn.click();
       await waitForSubmissionComplete();
+
+      // Never destroy the only copy on a failed submission: keep the sheet
+      // (and its autosaved draft) so the student can retry.
+      const errCardEl = document.getElementById('errorCard');
+      if (errCardEl && !errCardEl.classList.contains('hidden')) {
+        nextBtn.disabled = false;
+        showActionPrompt('Submission failed — your work is still on the sheet.', 4500);
+        return;
+      }
 
       if (window.Whiteboard && typeof window.Whiteboard.clear === 'function') {
         window.Whiteboard.clear();
@@ -506,6 +535,9 @@ window.loadProblemOntoWhiteboard = function (item) {
 
   activeGroundTruthLatex = item.reference_solution_latex || "";
   currentGeneratedProblemLatex = item.question_latex || "";
+  if (window.__wbSetQuestion) {
+    window.__wbSetQuestion(item.reference_solution_latex || "", item.question_latex || "");
+  }
   if (qBox) qBox.classList.remove("hidden");
 
   document.body.classList.remove("pane-open", "left-pane-open", "left-pane-expanded");
@@ -513,6 +545,7 @@ window.loadProblemOntoWhiteboard = function (item) {
     window.Whiteboard.clear();
   }
   questionStartedAt = Date.now();
+  if (window.__wbRetryQuestion) window.__wbRetryQuestion(item);
 };
 
 
@@ -1253,5 +1286,1003 @@ window.loadProblemOntoWhiteboard = function (item) {
     document.addEventListener("DOMContentLoaded", mount);
   } else {
     mount();
+  }
+})();
+
+
+/* =========================================================================
+   Multi-sheet workspace: Main (submitted) + numbered rough stages.
+   - Select an area on a rough sheet, tap the "Copy to Main" tag on the
+     selection; the ink lands on Main below a page-icon chip linking back
+     to that rough stage (view-only, never submitted).
+   - 3-layer draft recovery: live memory (lastCleared undo slot) ->
+     localStorage keyed by question (400ms) -> server draft store
+     (throttled sync + sendBeacon). Submission does NOT purge rough
+     sheets: the workspace is archived intact (correct or incorrect),
+     and only stops being active on Next Question / retry rotation.
+   ========================================================================= */
+(function () {
+  "use strict";
+
+  const STORE_KEY = "mathmentor.wbDrafts.v1";
+  const TOMBSTONE_KEY = "mathmentor.wbDraftTombstone.v1";
+  const SERVER_SYNC_MS = 10000;
+  const LINK_ROW_H = 52;
+  const BLOCK_GAP = 36;
+  const BLOCK_MARGIN_X = 48;
+  const PAGE_ICON_SVG =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></svg>';
+
+  let workspace = null;
+  let saveTimer = null;
+  let serverTimer = null;
+  let pendingServerEnv = null;
+  let lastServerSyncAt = 0;
+  let lastEnvelope = null;
+  let keepOnEmpty = false;
+  let restoring = false;
+  let userDrewSinceLoad = false;
+  let lastErrorFlushAt = 0;
+  let returnView = null;
+  let pendingPrimary = null;
+  let pendingDiscard = null;
+  let selectMode = false;
+  let selectionRect = null;
+  let selDrag = null;
+
+  const sheetEl = document.getElementById("sheet");
+  const sheetScrollEl = document.getElementById("sheetScroll");
+  const canvasEl = document.getElementById("boardCanvas");
+  const tabMainBtn = document.getElementById("tabMainBtn");
+  const stageTabsEl = document.getElementById("stageTabs");
+  const newStageBtn = document.getElementById("newStageBtn");
+  const selectToolBtn = document.getElementById("selectToolBtn");
+  const trashStageBtn = document.getElementById("trashStageBtn");
+  const backToMainBtn = document.getElementById("backToMainBtn");
+  const sheetModeNote = document.getElementById("sheetModeNote");
+  const banner = document.getElementById("resumeBanner");
+  const bannerText = document.getElementById("resumeBannerText");
+  const resumeBtn = document.getElementById("resumeDraftBtn");
+  const discardBtn = document.getElementById("discardDraftBtn");
+
+  const outlinesEl = document.createElement("div");
+  outlinesEl.id = "stageCopyOutlines";
+  outlinesEl.className = "stage-copy-outlines";
+  const captureEl = document.createElement("div");
+  captureEl.id = "roughSelectCapture";
+  captureEl.className = "rough-select-capture";
+  const linksEl = document.createElement("div");
+  linksEl.id = "stageLinksLayer";
+  linksEl.className = "stage-links-layer";
+  const selectionEl = document.createElement("div");
+  selectionEl.id = "roughSelection";
+  selectionEl.className = "rough-selection";
+  const tagBtn = document.createElement("button");
+  tagBtn.type = "button";
+  tagBtn.className = "rough-selection-tag";
+  tagBtn.textContent = "Copy to Main →";
+  const cancelSelBtn = document.createElement("button");
+  cancelSelBtn.type = "button";
+  cancelSelBtn.className = "rough-selection-cancel";
+  cancelSelBtn.textContent = "✕";
+  cancelSelBtn.setAttribute("aria-label", "Cancel selection");
+  selectionEl.appendChild(tagBtn);
+  selectionEl.appendChild(cancelSelBtn);
+  if (sheetEl) {
+    sheetEl.appendChild(outlinesEl);
+    sheetEl.appendChild(captureEl);
+    sheetEl.appendChild(linksEl);
+    sheetEl.appendChild(selectionEl);
+  }
+
+  /* ---------------- small helpers ---------------- */
+  function val(id) {
+    const el = document.getElementById(id);
+    return el ? el.value : "";
+  }
+  function domText(id) {
+    const el = document.getElementById(id);
+    return el ? (el.textContent || "").trim() : "";
+  }
+  function hashStr(s) {
+    let h = 5381;
+    for (let i = 0; i < s.length; i++) h = (((h << 5) + h) + s.charCodeAt(i)) >>> 0;
+    return h.toString(36);
+  }
+  function clone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+  function toastAction(msg) {
+    const t = document.getElementById("actionToast");
+    if (!t) return;
+    t.textContent = msg;
+    t.classList.remove("hidden");
+    setTimeout(function () { t.classList.add("hidden"); }, 2400);
+  }
+  function readStore() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
+      if (raw && raw.byKey) return raw;
+    } catch (_) {}
+    return { byKey: {}, latestKey: null };
+  }
+  function writeTombstone(t) {
+    try { localStorage.setItem(TOMBSTONE_KEY, JSON.stringify(t)); } catch (_) {}
+  }
+  function readTombstone() {
+    try { return JSON.parse(localStorage.getItem(TOMBSTONE_KEY) || "null"); } catch (_) { return null; }
+  }
+  function isTombstonedKey(key, savedAt) {
+    const t = readTombstone();
+    return !!(t && key === t.key && (savedAt || 0) <= t.at);
+  }
+  function hasWorkspaceWork(ws) {
+    return !!(
+      ws &&
+      ((ws.main && ws.main.ops && ws.main.ops.length) ||
+        (ws.stages || []).some(function (s) { return s.state && s.state.ops && s.state.ops.length; }) ||
+        (ws.links || []).length)
+    );
+  }
+  function activeStageObj() {
+    if (!workspace || workspace.active.kind !== "stage") return null;
+    return workspace.stages.find(function (s) { return s.id === workspace.active.stageId; }) || null;
+  }
+  function logicalFromClient(cx, cy) {
+    const r = canvasEl.getBoundingClientRect();
+    const size = window.Whiteboard.getLogicalSize();
+    return {
+      x: Math.min(Math.max((cx - r.left) * size.width / r.width, 0), size.width),
+      y: Math.min(Math.max((cy - r.top) * size.height / r.height, 0), size.height),
+    };
+  }
+
+  /* ---------------- context + question identity ---------------- */
+  function currentContext() {
+    const q =
+      window.__currentQuestion ||
+      (workspace && workspace.context && workspace.context.question) ||
+      null;
+    return {
+      question: q,
+      dom: q ? null : {
+        text: domText("genQuestionText"),
+        marks: domText("genMarksBadge"),
+        exam: domText("genExamBadge"),
+      },
+      topic: val("topicSelect"),
+      track: val("trackSelect"),
+      examType: val("examTypeSelect"),
+      mode: val("sessionModeSelect"),
+      startedAt: questionStartedAt,
+    };
+  }
+  function questionKeyOf(ctx) {
+    const q = ctx && ctx.question;
+    const qt = (q && q.question_text) || domText("genQuestionText") || "";
+    const ql = (q && q.question_latex) || "";
+    const topic = (ctx && ctx.topic) || val("topicSelect") || "";
+    const track = (ctx && ctx.track) || val("trackSelect") || "";
+    return "q" + hashStr(topic + "|" + track + "|" + qt + "|" + ql);
+  }
+
+  /* ---------------- workspace model ---------------- */
+  function freshSheetState() {
+    const size = window.Whiteboard ? window.Whiteboard.getLogicalSize() : { width: 900, height: 1100 };
+    return {
+      v: 1,
+      logicalWidth: size.width || 900,
+      logicalHeight: size.height || 1100,
+      paperStyle: val("paperSelect") || "small-grid",
+      ops: [],
+    };
+  }
+  function freshWorkspace(key, ctx) {
+    return {
+      key: key,
+      context: ctx || currentContext(),
+      main: freshSheetState(),
+      stages: [],
+      links: [],
+      active: { kind: "main", stageId: null },
+      viewZoom: 1,
+      submitted: false,
+      nextStageNum: 1,
+    };
+  }
+  function captureLiveToActiveSlot(force) {
+    if (!workspace || !window.Whiteboard || !window.Whiteboard.serializeState) return;
+    let st;
+    try { st = window.Whiteboard.serializeState(); } catch (_) { return; }
+    const stage = activeStageObj();
+    const slot = workspace.active.kind === "main" ? workspace.main : stage && stage.state;
+    const slotOps = slot && slot.ops ? slot.ops : [];
+    // Protect archived work from blank-live overwrites (clear() paths during
+    // Next Question / retry load happen before the new workspace rotates in).
+    if (!force && (!st.ops || st.ops.length === 0) && slotOps.length > 0) return;
+    if (workspace.active.kind === "main") workspace.main = st;
+    else if (stage) stage.state = st;
+    workspace.viewZoom = window.Whiteboard.getZoom();
+  }
+  function applyWorkspaceToCanvas() {
+    if (!workspace || !window.Whiteboard) return;
+    const stage = activeStageObj();
+    const target = workspace.active.kind === "stage" && stage ? stage.state : workspace.main;
+    restoring = true;
+    try {
+      window.Whiteboard.restoreState(target || freshSheetState());
+      window.Whiteboard.setZoom(workspace.viewZoom || 1, false);
+    } finally {
+      restoring = false;
+    }
+    renderTabs();
+    renderLinks();
+    renderCopyOutlines(null);
+    updateHeaderActions();
+  }
+
+  /* ---------------- persistence (layers 2 + 3) ---------------- */
+  function persistLocal(env) {
+    try {
+      const store = readStore();
+      store.byKey[env.workspaceKey] = env;
+      store.latestKey = env.workspaceKey;
+      const keys = Object.keys(store.byKey);
+      if (keys.length > 10) {
+        keys.sort(function (a, b) { return (store.byKey[a].savedAt || 0) - (store.byKey[b].savedAt || 0); });
+        keys.slice(0, keys.length - 10).forEach(function (k) {
+          if (k !== env.workspaceKey) delete store.byKey[k];
+        });
+      }
+      localStorage.setItem(STORE_KEY, JSON.stringify(store));
+      lastEnvelope = env;
+    } catch (err) {
+      console.warn("wb autosave (local) failed", err);
+    }
+  }
+  function deleteDraftKey(key, server) {
+    try {
+      const store = readStore();
+      delete store.byKey[key];
+      if (store.latestKey === key) store.latestKey = null;
+      localStorage.setItem(STORE_KEY, JSON.stringify(store));
+    } catch (_) {}
+    writeTombstone({ key: key, at: Date.now() });
+    if (lastEnvelope && lastEnvelope.workspaceKey === key) lastEnvelope = null;
+    if (server) {
+      try {
+        fetch("/drafts/" + encodeURIComponent(key), { method: "DELETE", keepalive: true }).catch(function () {});
+      } catch (_) {}
+    }
+  }
+  function sendServer(env) {
+    lastServerSyncAt = Date.now();
+    pendingServerEnv = null;
+    try {
+      fetch("/drafts/" + encodeURIComponent(env.workspaceKey), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(env),
+        keepalive: true,
+      }).catch(function () {});
+    } catch (_) {}
+  }
+  function scheduleServerSync(env) {
+    pendingServerEnv = env;
+    const wait = SERVER_SYNC_MS - (Date.now() - lastServerSyncAt);
+    if (wait <= 0) { sendServer(env); return; }
+    if (serverTimer) clearTimeout(serverTimer);
+    serverTimer = setTimeout(function () {
+      if (pendingServerEnv) sendServer(pendingServerEnv);
+    }, wait);
+  }
+  function flushServerSync() {
+    if (pendingServerEnv) sendServer(pendingServerEnv);
+  }
+  function persistSoon() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(persistNow, 400);
+  }
+  function persistNow() {
+    if (restoring || !workspace) return;
+    captureLiveToActiveSlot(false);
+    if (window.Whiteboard) workspace.viewZoom = window.Whiteboard.getZoom();
+    if (!hasWorkspaceWork(workspace)) {
+      if (!keepOnEmpty) deleteDraftKey(workspace.key, true);
+      return;
+    }
+    keepOnEmpty = false;
+    const env = {
+      v: 2,
+      workspaceKey: workspace.key,
+      draftId: workspace.key,
+      savedAt: Date.now(),
+      context: workspace.context,
+      workspace: clone(workspace),
+    };
+    lastEnvelope = env;
+    persistLocal(env);
+    scheduleServerSync(env);
+  }
+  function flushBeacon() {
+    if (restoring || !workspace || !window.Whiteboard) return;
+    try { captureLiveToActiveSlot(false); } catch (_) { return; }
+    if (!hasWorkspaceWork(workspace)) return;
+    const env = {
+      v: 2,
+      workspaceKey: workspace.key,
+      draftId: workspace.key,
+      savedAt: Date.now(),
+      context: workspace.context,
+      workspace: clone(workspace),
+    };
+    persistLocal(env);
+    try {
+      const blob = new Blob([JSON.stringify(env)], { type: "application/json" });
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon("/drafts/" + encodeURIComponent(env.workspaceKey), blob);
+      }
+    } catch (_) {}
+  }
+  function flushOnError() {
+    const now = Date.now();
+    if (now - lastErrorFlushAt < 2000) return;
+    lastErrorFlushAt = now;
+    persistNow();
+  }
+  window.addEventListener("pagehide", function () { persistNow(); flushBeacon(); });
+  window.addEventListener("beforeunload", persistNow);
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") { persistNow(); flushBeacon(); }
+  });
+  window.addEventListener("error", flushOnError);
+  window.addEventListener("unhandledrejection", flushOnError);
+
+  /* ---------------- banner (restore / undo offers) ---------------- */
+  function showBanner(text, primaryLabel, discardLabel, onPrimary, onDiscard) {
+    if (!banner || !bannerText || !resumeBtn || !discardBtn) return;
+    bannerText.textContent = text;
+    resumeBtn.textContent = primaryLabel;
+    discardBtn.textContent = discardLabel;
+    pendingPrimary = onPrimary;
+    pendingDiscard = onDiscard;
+    banner.classList.remove("hidden");
+  }
+  function hideBanner() {
+    if (banner) banner.classList.add("hidden");
+    pendingPrimary = null;
+    pendingDiscard = null;
+  }
+  if (resumeBtn) resumeBtn.addEventListener("click", function () {
+    const f = pendingPrimary; hideBanner(); if (f) { try { f(); } catch (_) {} }
+  });
+  if (discardBtn) discardBtn.addEventListener("click", function () {
+    const f = pendingDiscard; hideBanner(); if (f) { try { f(); } catch (_) {} }
+  });
+
+  window.__wbOfferUndoReset = function () {
+    keepOnEmpty = true;
+    showBanner(
+      "Sheet cleared — your work is autosaved and can be restored.",
+      "Undo reset", "Keep cleared",
+      function () {
+        keepOnEmpty = false;
+        if (window.Whiteboard && window.Whiteboard.undoClear) window.Whiteboard.undoClear();
+      },
+      function () {
+        keepOnEmpty = false;
+        captureLiveToActiveSlot(true);
+        persistNow();
+      }
+    );
+  };
+
+  /* ---------------- question context rendering ---------------- */
+  function setSelect(id, v) {
+    const el = document.getElementById(id);
+    if (el && v) { try { el.value = v; } catch (_) {} }
+  }
+  function renderQuestion(q) {
+    if (!q) return;
+    window.__currentQuestion = q;
+    const examEl = document.getElementById("genExamBadge");
+    if (examEl) examEl.textContent = q.exam_type || "—";
+    const marksEl = document.getElementById("genMarksBadge");
+    if (marksEl) marksEl.textContent = (q.marks || 3) + ((q.marks || 3) === 1 ? " mark" : " marks");
+    const textEl = document.getElementById("genQuestionText");
+    if (textEl && window.renderMixedText) window.renderMixedText(textEl, q.question_text || "");
+    const mathEl = document.getElementById("genQuestionMath");
+    if (mathEl) {
+      const normText = window.cleanLatex ? window.cleanLatex(q.question_text || "").replace(/\s+/g, "") : "";
+      const normExpr = window.cleanLatex ? window.cleanLatex(q.question_latex || "").replace(/\s+/g, "") : "";
+      if (normExpr && normText.includes(normExpr)) {
+        mathEl.innerHTML = "";
+        mathEl.classList.add("hidden");
+      } else if (q.question_latex && window.renderDualMath) {
+        mathEl.classList.remove("hidden");
+        window.renderDualMath(mathEl, q.question_latex);
+      } else {
+        mathEl.innerHTML = "";
+        mathEl.classList.add("hidden");
+      }
+    }
+    const qBox = document.getElementById("generatedQuestionBox");
+    if (qBox) qBox.classList.remove("hidden");
+    const cur = document.getElementById("curriculum");
+    if (cur) cur.value = "VCE";
+    if (window.__wbSetQuestion) {
+      window.__wbSetQuestion(q.exact_answer_latex || "", q.question_latex || "");
+    }
+  }
+  function applyContext(ctx) {
+    if (!ctx) return;
+    setSelect("topicSelect", ctx.topic);
+    setSelect("trackSelect", ctx.track);
+    setSelect("examTypeSelect", ctx.examType);
+    setSelect("sessionModeSelect", ctx.mode);
+    if (ctx.question) {
+      renderQuestion(ctx.question);
+    } else if (ctx.dom && ctx.dom.text) {
+      const qBox = document.getElementById("generatedQuestionBox");
+      if (qBox) qBox.classList.remove("hidden");
+      const t = document.getElementById("genQuestionText");
+      if (t) {
+        if (window.renderMixedText) window.renderMixedText(t, ctx.dom.text);
+        else t.textContent = ctx.dom.text;
+      }
+      const m = document.getElementById("genMarksBadge");
+      if (m && ctx.dom.marks) m.textContent = ctx.dom.marks;
+      const e = document.getElementById("genExamBadge");
+      if (e && ctx.dom.exam) e.textContent = ctx.dom.exam;
+    }
+    if (ctx.startedAt) {
+      try { questionStartedAt = ctx.startedAt; } catch (_) {}
+    }
+  }
+  function snippet(ctx) {
+    const q = ctx && ctx.question;
+    let s = (q && q.question_text) || (ctx && ctx.dom && ctx.dom.text) || (ctx && ctx.topic) || "your last question";
+    s = String(s).replace(/\s+/g, " ").trim();
+    if (s.length > 90) s = s.slice(0, 90) + "…";
+    return s;
+  }
+
+  /* ---------------- sheet tabs / switching ---------------- */
+  function updateHeaderActions() {
+    if (!workspace) return;
+    const stage = activeStageObj();
+    const isStage = !!stage;
+    if (sheetModeNote) {
+      sheetModeNote.textContent = isStage
+        ? "Rough " + stage.num + " · not submitted"
+        : "Main sheet · submitted";
+    }
+    if (selectToolBtn) selectToolBtn.classList.toggle("hidden", !isStage);
+    if (trashStageBtn) trashStageBtn.classList.toggle("hidden", !isStage);
+    if (backToMainBtn) backToMainBtn.classList.toggle("hidden", !(isStage && returnView));
+    if (selectToolBtn) selectToolBtn.classList.toggle("active", selectMode);
+  }
+  function renderTabs() {
+    if (!workspace) return;
+    if (tabMainBtn) tabMainBtn.classList.toggle("active", workspace.active.kind === "main");
+    if (stageTabsEl) {
+      stageTabsEl.innerHTML = "";
+      workspace.stages.forEach(function (st) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className =
+          "sheet-tab" +
+          (workspace.active.kind === "stage" && workspace.active.stageId === st.id ? " active" : "");
+        b.textContent = "Rough " + st.num;
+        b.setAttribute("role", "tab");
+        b.addEventListener("click", function () { switchSheet("stage", st.id, {}); });
+        stageTabsEl.appendChild(b);
+      });
+    }
+    updateHeaderActions();
+  }
+  function scrollToLogicalY(y) {
+    if (!sheetScrollEl || !canvasEl || !window.Whiteboard) return;
+    const cr = canvasEl.getBoundingClientRect();
+    const sr = sheetScrollEl.getBoundingClientRect();
+    const size = window.Whiteboard.getLogicalSize();
+    const contentY = (cr.top - sr.top) + sheetScrollEl.scrollTop;
+    sheetScrollEl.scrollTop = Math.max(0, contentY + (y * cr.height) / size.height - 90);
+  }
+  function switchSheet(kind, stageId, opts) {
+    if (!workspace || !window.Whiteboard) return;
+    opts = opts || {};
+    captureLiveToActiveSlot(false);
+    if (kind === "stage" && !workspace.stages.find(function (s) { return s.id === stageId; })) return;
+    workspace.active = { kind: kind, stageId: kind === "stage" ? stageId : null };
+    setSelectMode(false);
+    clearSelection();
+    const stage = activeStageObj();
+    const target = kind === "stage" && stage ? stage.state : workspace.main;
+    restoring = true;
+    try {
+      window.Whiteboard.restoreState(target || freshSheetState());
+      window.Whiteboard.setZoom(workspace.viewZoom || 1, false);
+    } finally {
+      restoring = false;
+    }
+    renderTabs();
+    renderLinks();
+    renderCopyOutlines(opts.highlightLinkId || null);
+    updateHeaderActions();
+    if (opts.restoreView && sheetScrollEl) {
+      sheetScrollEl.scrollLeft = opts.restoreView.scrollLeft;
+      sheetScrollEl.scrollTop = opts.restoreView.scrollTop;
+    }
+    if (typeof opts.scrollToLogicalY === "number") scrollToLogicalY(opts.scrollToLogicalY);
+    persistSoon();
+  }
+
+  /* ---------------- stage link chips (view-only) ---------------- */
+  function linkTop(link) {
+    return link.y - LINK_ROW_H / 2;
+  }
+  function renderLinks() {
+    linksEl.innerHTML = "";
+    if (!workspace || workspace.active.kind !== "main") return;
+    const size = window.Whiteboard.getLogicalSize();
+    workspace.links.forEach(function (link) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "stage-link-chip";
+      b.style.left = (link.x / size.width) * 100 + "%";
+      b.style.top = (link.y / size.height) * 100 + "%";
+      b.innerHTML = PAGE_ICON_SVG + '<span class="chip-num">' + link.stageNum + "</span>";
+      b.title = "Rough sheet " + link.stageNum + " — tap to view";
+      b.setAttribute("aria-label", "View rough sheet " + link.stageNum);
+      b.addEventListener("click", function () { jumpToStage(link); });
+      linksEl.appendChild(b);
+    });
+  }
+  function renderCopyOutlines(highlightLinkId) {
+    outlinesEl.innerHTML = "";
+    if (!workspace) return;
+    const stage = activeStageObj();
+    if (!stage) return;
+    const size = window.Whiteboard.getLogicalSize();
+    (stage.copiedRects || []).forEach(function (r) {
+      const d = document.createElement("div");
+      d.className = "copy-outline" + (highlightLinkId && r.linkId === highlightLinkId ? " emphasis" : "");
+      d.style.left = (r.x / size.width) * 100 + "%";
+      d.style.top = (r.y / size.height) * 100 + "%";
+      d.style.width = (r.w / size.width) * 100 + "%";
+      d.style.height = (r.h / size.height) * 100 + "%";
+      outlinesEl.appendChild(d);
+    });
+  }
+  function jumpToStage(link) {
+    if (!workspace) return;
+    returnView = {
+      scrollLeft: sheetScrollEl ? sheetScrollEl.scrollLeft : 0,
+      scrollTop: sheetScrollEl ? sheetScrollEl.scrollTop : 0,
+    };
+    switchSheet("stage", link.stageId, { highlightLinkId: link.id });
+  }
+  function backToMain() {
+    const rv = returnView;
+    returnView = null;
+    switchSheet("main", null, { restoreView: rv });
+  }
+
+  /* ---------------- stages: add / trash ---------------- */
+  function addStage() {
+    if (!workspace) return;
+    captureLiveToActiveSlot(false);
+    const num = workspace.nextStageNum || 1;
+    workspace.nextStageNum = num + 1;
+    const stage = {
+      id: "stage" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      num: num,
+      state: freshSheetState(),
+      copiedRects: [],
+    };
+    workspace.stages.push(stage);
+    switchSheet("stage", stage.id, {});
+    persistNow();
+    toastAction("Rough " + num + " created — not submitted.");
+  }
+  function trashActiveStage() {
+    if (!workspace) return;
+    const stage = activeStageObj();
+    if (!stage) return;
+    if (!confirm("Trash Rough " + stage.num + "? Work already copied to Main stays.")) return;
+    captureLiveToActiveSlot(true);
+    const idx = workspace.stages.findIndex(function (s) { return s.id === stage.id; });
+    const removed = workspace.stages.splice(idx, 1)[0];
+    const removedLinks = workspace.links.filter(function (l) { return l.stageId === stage.id; });
+    workspace.links = workspace.links.filter(function (l) { return l.stageId !== stage.id; });
+    switchSheet("main", null, {});
+    showBanner(
+      "Rough " + removed.num + " trashed. Copied work on Main is untouched.",
+      "Undo trash", "Keep trashed",
+      function () {
+        workspace.stages.splice(Math.min(idx, workspace.stages.length), 0, removed);
+        removedLinks.forEach(function (l) { workspace.links.push(l); });
+        renderTabs();
+        renderLinks();
+        persistNow();
+      },
+      function () { persistNow(); }
+    );
+    persistNow();
+  }
+
+  /* ---------------- rough selection + copy to main ---------------- */
+  function setSelectMode(on) {
+    selectMode = !!on;
+    captureEl.classList.toggle(
+      "active",
+      selectMode && !!workspace && workspace.active.kind === "stage"
+    );
+    if (!selectMode) clearSelection();
+    updateHeaderActions();
+  }
+  function clearSelection() {
+    selectionRect = null;
+    selDrag = null;
+    selectionEl.classList.remove("active");
+  }
+  function layoutSelection() {
+    if (!selectionRect) {
+      selectionEl.classList.remove("active");
+      return;
+    }
+    const size = window.Whiteboard.getLogicalSize();
+    selectionEl.classList.add("active");
+    selectionEl.classList.toggle("tag-below", selectionRect.y < 76);
+    selectionEl.style.left = (selectionRect.x / size.width) * 100 + "%";
+    selectionEl.style.top = (selectionRect.y / size.height) * 100 + "%";
+    selectionEl.style.width = (selectionRect.w / size.width) * 100 + "%";
+    selectionEl.style.height = (selectionRect.h / size.height) * 100 + "%";
+  }
+  captureEl.addEventListener("pointerdown", function (e) {
+    if (!selectMode || !workspace || workspace.active.kind !== "stage") return;
+    if (!e.isPrimary) { selDrag = null; return; }
+    e.preventDefault();
+    e.stopPropagation();
+    const p = logicalFromClient(e.clientX, e.clientY);
+    selDrag = { pointerId: e.pointerId, startX: p.x, startY: p.y };
+    selectionRect = { x: p.x, y: p.y, w: 0, h: 0 };
+    try { captureEl.setPointerCapture(e.pointerId); } catch (_) {}
+    layoutSelection();
+  }, { passive: false });
+  window.addEventListener("pointermove", function (e) {
+    if (!selDrag || e.pointerId !== selDrag.pointerId || !selectionRect) return;
+    e.preventDefault();
+    const p = logicalFromClient(e.clientX, e.clientY);
+    selectionRect = {
+      x: Math.min(selDrag.startX, p.x),
+      y: Math.min(selDrag.startY, p.y),
+      w: Math.abs(p.x - selDrag.startX),
+      h: Math.abs(p.y - selDrag.startY),
+    };
+    layoutSelection();
+  }, { passive: false });
+  function endSelDrag(e) {
+    if (!selDrag || e.pointerId !== selDrag.pointerId) return;
+    selDrag = null;
+    if (selectionRect && (selectionRect.w < 24 || selectionRect.h < 24)) clearSelection();
+    else layoutSelection();
+  }
+  window.addEventListener("pointerup", endSelDrag);
+  window.addEventListener("pointercancel", endSelDrag);
+  cancelSelBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    clearSelection();
+  });
+
+  function transformOps(opList, fnPoint, scale) {
+    return (opList || []).map(function (op) {
+      if (op.type === "group") return { type: "group", ops: transformOps(op.ops, fnPoint, scale) };
+      if (op.type === "text") {
+        const pt = fnPoint({ x: op.x, y: op.y });
+        return { ...op, x: pt.x, y: pt.y, fontSize: Math.max(8, Math.round((op.fontSize || 22) * scale)) };
+      }
+      return {
+        ...op,
+        size: Math.max(1, (op.size || 4) * scale),
+        points: (op.points || []).map(fnPoint),
+      };
+    });
+  }
+
+  function performCopy() {
+    if (!workspace || !window.Whiteboard) return;
+    const stage = activeStageObj();
+    if (!stage || !selectionRect) return;
+    captureLiveToActiveSlot(true);
+    const rawCopied = window.Whiteboard.copyOpsInRect(stage.state.ops || [], selectionRect);
+    if (!rawCopied.length) {
+      toastAction("Nothing inside the selection to copy yet.");
+      clearSelection();
+      return;
+    }
+    const bounds = window.Whiteboard.opsBounds(rawCopied);
+    if (!bounds) { clearSelection(); return; }
+
+    const mainState = workspace.main || freshSheetState();
+    const mainLogicalW = mainState.logicalWidth || 900;
+    const mainBounds = window.Whiteboard.opsBounds(mainState.ops || []);
+    let cursorY = 48;
+    if (mainBounds) cursorY = Math.max(cursorY, mainBounds.maxY + BLOCK_GAP);
+    (workspace.links || []).forEach(function (l) {
+      cursorY = Math.max(cursorY, linkTop(l) + (l.copyH || 0) + BLOCK_GAP);
+    });
+
+    const contentW = Math.max(1, bounds.maxX - bounds.minX);
+    const contentH = Math.max(1, bounds.maxY - bounds.minY);
+    const scale = Math.min(1, (mainLogicalW - BLOCK_MARGIN_X * 2) / contentW);
+    const inkTop = cursorY + LINK_ROW_H + 14;
+    const transformed = transformOps(
+      rawCopied,
+      function (pt) {
+        return {
+          x: BLOCK_MARGIN_X + (pt.x - bounds.minX) * scale,
+          y: inkTop + (pt.y - bounds.minY) * scale,
+        };
+      },
+      scale
+    );
+    const blockH = LINK_ROW_H + 14 + contentH * scale;
+    const link = {
+      id: "link" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      stageId: stage.id,
+      stageNum: stage.num,
+      x: BLOCK_MARGIN_X,
+      y: cursorY + LINK_ROW_H / 2,
+      copyH: blockH,
+    };
+    workspace.links.push(link);
+    stage.copiedRects = stage.copiedRects || [];
+    stage.copiedRects.push({
+      x: selectionRect.x, y: selectionRect.y, w: selectionRect.w, h: selectionRect.h,
+      linkId: link.id,
+    });
+
+    clearSelection();
+    setSelectMode(false);
+    switchSheet("main", null, {});
+    window.Whiteboard.appendCopyGroup(transformed, linkTop(link) + blockH + 80);
+    renderLinks();
+    scrollToLogicalY(Math.max(0, linkTop(link) - 20));
+    toastAction("Copied to Main sheet.");
+    persistSoon();
+  }
+  tagBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    performCopy();
+  });
+
+  /* ---------------- workspace lifecycle ---------------- */
+  function startWorkspaceForQuestion(qLike, mode) {
+    const ctx = currentContext();
+    ctx.question = qLike;
+    const key = questionKeyOf(ctx);
+    if (workspace && workspace.key === key) {
+      workspace.context = ctx;
+      workspace.submitted = false;
+      persistSoon();
+      return;
+    }
+    if (workspace) {
+      captureLiveToActiveSlot(false);
+      persistNow();
+      flushServerSync();
+    }
+    let adopted = null;
+    try {
+      const store = readStore();
+      const env = store.byKey[key];
+      if (env && env.v === 2 && env.workspace) adopted = clone(env.workspace);
+      else if (env && env.v === 1 && env.state) {
+        adopted = freshWorkspace(key, ctx);
+        adopted.main = env.state;
+      }
+    } catch (_) {}
+    workspace = adopted || freshWorkspace(key, ctx);
+    workspace.key = key;
+    workspace.context = ctx;
+    if (!Array.isArray(workspace.stages)) workspace.stages = [];
+    if (!Array.isArray(workspace.links)) workspace.links = [];
+    if (!workspace.main) workspace.main = freshSheetState();
+    workspace.nextStageNum =
+      workspace.nextStageNum ||
+      workspace.stages.reduce(function (m, s) { return Math.max(m, s.num || 0); }, 0) + 1;
+    if (mode === "retry" || workspace.submitted) {
+      // Fresh attempt on this question: rough stages are retained for
+      // reference, previously copied blocks/links belonged to the old attempt.
+      workspace.main = freshSheetState();
+      workspace.links = [];
+    }
+    workspace.submitted = false;
+    workspace.active = { kind: "main", stageId: null };
+    returnView = null;
+    setSelectMode(false);
+    clearSelection();
+    applyWorkspaceToCanvas();
+    persistSoon();
+  }
+
+  window.__wbNewQuestion = function (qData) {
+    startWorkspaceForQuestion(qData, "generated");
+  };
+  window.__wbRetryQuestion = function (item) {
+    startWorkspaceForQuestion(
+      {
+        question_text: item.question_text || "",
+        question_latex: item.question_latex || "",
+        exact_answer_latex: item.reference_solution_latex || "",
+        exam_type: item.exam_type || "",
+        marks: item.marks || 3,
+        topic: item.topic || "",
+      },
+      "retry"
+    );
+  };
+  window.__wbMarkSubmitted = function () {
+    if (!workspace) return;
+    workspace.submitted = true;
+    captureLiveToActiveSlot(false);
+    persistNow();
+  };
+  window.__wbClearDraft = window.__wbMarkSubmitted;
+  window.__wbEnsureMainActive = function () {
+    if (workspace && workspace.active.kind !== "main") switchSheet("main", null, {});
+  };
+  window.__wbHasMainInk = function () {
+    if (!workspace) return false;
+    if (workspace.active.kind === "main") {
+      return !!(window.Whiteboard && window.Whiteboard.serializeState().ops.length);
+    }
+    return !!(workspace.main && workspace.main.ops && workspace.main.ops.length);
+  };
+
+  /* ---------------- recovery ---------------- */
+  function envelopeToWorkspace(env) {
+    if (env && env.v === 2 && env.workspace) {
+      const ws = clone(env.workspace);
+      ws.key = env.workspaceKey || env.workspace.key;
+      return ws;
+    }
+    if (env && env.v === 1 && env.state) {
+      const ws = freshWorkspace(env.questionKey || questionKeyOf(env.context || {}), env.context || null);
+      ws.main = env.state;
+      return ws;
+    }
+    return null;
+  }
+  function validRecoveryEnv(env) {
+    const ws = env ? envelopeToWorkspace(env) : null;
+    return !!(ws && hasWorkspaceWork(ws));
+  }
+  function restoreFromEnvelope(env) {
+    const ws = envelopeToWorkspace(env);
+    if (!ws) return false;
+    workspace = ws;
+    workspace.context = env.context || workspace.context || currentContext();
+    if (!workspace.main) workspace.main = freshSheetState();
+    if (!Array.isArray(workspace.stages)) workspace.stages = [];
+    if (!Array.isArray(workspace.links)) workspace.links = [];
+    if (workspace.active.kind === "stage" && !activeStageObj()) {
+      workspace.active = { kind: "main", stageId: null };
+    }
+    applyContext(workspace.context);
+    applyWorkspaceToCanvas();
+    persistLocal(env);
+    return true;
+  }
+  function discardRestored(env) {
+    const key = env.workspaceKey || env.questionKey;
+    keepOnEmpty = false;
+    deleteDraftKey(key, true);
+    workspace = freshWorkspace(key, env.context || currentContext());
+    returnView = null;
+    setSelectMode(false);
+    clearSelection();
+    restoring = true;
+    try {
+      if (window.Whiteboard) {
+        window.Whiteboard.restoreState(workspace.main);
+        window.Whiteboard.setZoom(1, false);
+      }
+    } finally {
+      restoring = false;
+    }
+    renderTabs();
+    renderLinks();
+    renderCopyOutlines(null);
+    updateHeaderActions();
+  }
+  function offerRestored(env) {
+    const when = env.savedAt ? new Date(env.savedAt).toLocaleString() : "recently";
+    showBanner(
+      "Autosaved work restored from " + when + " for \u201C" + snippet(env.context) + "\u201D. Keep it, or discard and start fresh.",
+      "Keep restored work", "Discard & start fresh",
+      function () {},
+      function () { discardRestored(env); }
+    );
+  }
+  function recoverLocal() {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("retry") || params.get("auto") === "1") return null;
+    let env = null;
+    try {
+      const store = readStore();
+      env = store.latestKey ? store.byKey[store.latestKey] : null;
+    } catch (_) { return null; }
+    if (!validRecoveryEnv(env)) return null;
+    const key = env.workspaceKey || env.questionKey;
+    if (isTombstonedKey(key, env.savedAt)) return null;
+    if (!restoreFromEnvelope(env)) return null;
+    offerRestored(env);
+    return env;
+  }
+  async function recoverFromServer(localEnv) {
+    try {
+      const r = await fetch("/drafts/latest");
+      if (!r.ok) return;
+      const env = await r.json();
+      if (!validRecoveryEnv(env)) return;
+      const key = env.workspaceKey || env.questionKey;
+      if (isTombstonedKey(key, env.savedAt)) return;
+      if (userDrewSinceLoad) return;
+      if (localEnv && key === (localEnv.workspaceKey || localEnv.questionKey) &&
+          (env.savedAt || 0) <= (localEnv.savedAt || 0)) return;
+      if (restoreFromEnvelope(env)) offerRestored(env);
+    } catch (_) {}
+  }
+
+  /* ---------------- wiring + init ---------------- */
+  if (tabMainBtn) tabMainBtn.addEventListener("click", function () {
+    if (returnView) backToMain();
+    else switchSheet("main", null, {});
+  });
+  if (newStageBtn) newStageBtn.addEventListener("click", addStage);
+  if (selectToolBtn) selectToolBtn.addEventListener("click", function () {
+    setSelectMode(!selectMode);
+  });
+  if (trashStageBtn) trashStageBtn.addEventListener("click", trashActiveStage);
+  if (backToMainBtn) backToMainBtn.addEventListener("click", backToMain);
+  ["drawBtn", "eraseBtn"].forEach(function (id) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("click", function () { setSelectMode(false); });
+  });
+
+  function init() {
+    const wb = window.Whiteboard;
+    if (wb && wb.onChange) {
+      wb.onChange(function () {
+        if (restoring || !workspace) return;
+        userDrewSinceLoad = true;
+        persistSoon();
+      });
+    }
+    if (workspace) {
+      renderTabs();
+      renderLinks();
+      renderCopyOutlines(null);
+      updateHeaderActions();
+      return;
+    }
+    const localEnv = recoverLocal();
+    if (!workspace) {
+      workspace = freshWorkspace(questionKeyOf(currentContext()), currentContext());
+      renderTabs();
+      renderLinks();
+      renderCopyOutlines(null);
+      updateHeaderActions();
+    }
+    recoverFromServer(localEnv);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
   }
 })();

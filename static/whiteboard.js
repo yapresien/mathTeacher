@@ -1,11 +1,21 @@
 /* =========================================================================
    whiteboard.js — two-layer canvas (paper + transparent ink/text).
    Exposes window.Whiteboard with:
-     getCroppedJpeg(quality) -> Promise<Blob|null>
+     getCroppedJpeg(quality) -> Promise<Blob|null>  (main-sheet ink bounds)
      clear()                 -> void
      setPaper(style)         -> void
      isEmpty()               -> boolean
      addText(text, x, y)     -> void
+     setZoom(z) / getZoom()  -> view zoom (sheet display width multiplier)
+     getLogicalSize()        -> {width, height} in logical coords
+     getInkBounds()          -> logical bounds of visible ink, or null
+     copyOpsInRect(ops,rect) -> strokes/text inside rect (source coords)
+     opsBounds(ops)          -> logical bounds of an ops array, or null
+     appendCopyGroup(ops,h)  -> append copied block as one undoable group
+     serializeState()        -> sheet snapshot {ops, logical size, paper}
+     restoreState(state)     -> restore a sheet snapshot
+     onChange(fn)            -> subscribe to ink changes (autosave hook)
+     getTelemetry()          -> {strokeCount, undoCount, eraseCount, lastInputDevice}
    ========================================================================= */
 (function () {
   'use strict';
@@ -27,6 +37,11 @@
   const redoBtn       = document.getElementById('redoBtn');
   const paperSelect   = document.getElementById('paperSelect');
   const sheetScroll   = document.getElementById('sheetScroll');
+  const sheetEl       = document.getElementById('sheet');
+  const zoomInBtn     = document.getElementById('zoomInBtn');
+  const zoomOutBtn    = document.getElementById('zoomOutBtn');
+  const zoomResetBtn  = document.getElementById('zoomResetBtn');
+  const zoomLevelLabel = document.getElementById('zoomLevelLabel');
 
   const BOARD_COLOR    = '#f9f7f2';
   const INITIAL_WIDTH  = 900;
@@ -35,8 +50,20 @@
   const GROW_STEP_Y    = 600;
   const MAX_WIDTH      = 12000;
   const MAX_HEIGHT     = 20000;
+  // Safari silently blanks (or refuses) a canvas whose backing store exceeds
+  // ~16.7M pixels — writing near the edge used to grow the sheet straight
+  // into that limit and appear as a full sheet reset. Stay safely under it.
+  const MAX_DEVICE_PIXELS = 12000000;
+  const MAX_DEVICE_DIM    = 16384;
   const DPR            = Math.min(window.devicePixelRatio || 1, 2);
-  const MAX_HISTORY    = 35;
+  // Vector ops are cheap (points arrays, no bitmaps), so history can be deep.
+  // The old cap of 35 silently dropped the oldest strokes from the canvas
+  // itself on redraw, destroying long-running work.
+  const MAX_HISTORY    = 500;
+  const MIN_ZOOM       = 0.5;
+  const MAX_ZOOM       = 4;
+  const REGION_MIN_W   = 120;
+  const REGION_MIN_H   = 80;
 
   let drawing = false;
   let isErasing = false;
@@ -58,6 +85,16 @@
   let currentOp = null;
   let activePointerId = null;
   let hasInk = false;
+  let viewZoom = 1;
+  let changeListeners = [];
+  let undoCount = 0;
+  let eraseCount = 0;
+  let strokeCount = 0;
+  let lastInputDevice = 'unknown';
+
+  function notifyChange() {
+    changeListeners.forEach((fn) => { try { fn(); } catch (_) {} });
+  }
 
   function activeWidth() {
     return isErasing ? eraserSize : currentSize;
@@ -178,6 +215,7 @@
   }
 
   function drawOp(op) {
+    if (op.type === 'group') { (op.ops || []).forEach(drawOp); return; }
     if (op.type === 'text') drawTextOp(op);
     else drawStrokeOp(op);
   }
@@ -191,43 +229,32 @@
     hasInk = ops.length > 0;
   }
 
+  function fitWithinPixelCap(w, h) {
+    const maxLogicalDim = Math.floor(MAX_DEVICE_DIM / DPR);
+    w = Math.min(w, maxLogicalDim);
+    h = Math.min(h, maxLogicalDim);
+    const maxLogicalArea = MAX_DEVICE_PIXELS / (DPR * DPR);
+    if (w * h > maxLogicalArea) {
+      const scale = Math.sqrt(maxLogicalArea / (w * h));
+      w = Math.max(logicalWidth, Math.floor(w * scale));
+      h = Math.max(logicalHeight, Math.floor(h * scale));
+    }
+    return { w, h };
+  }
+
   function ensureSizeFor(x, y) {
-    let grew = false;
     let newW = logicalWidth;
     let newH = logicalHeight;
     if (x > logicalWidth - 180 && logicalWidth < MAX_WIDTH) {
       newW = Math.min(logicalWidth + GROW_STEP_X, MAX_WIDTH);
-      grew = true;
     }
     if (y > logicalHeight - 180 && logicalHeight < MAX_HEIGHT) {
       newH = Math.min(logicalHeight + GROW_STEP_Y, MAX_HEIGHT);
-      grew = true;
     }
-    if (!grew) return;
-
-    const prevLeft = sheetScroll ? sheetScroll.scrollLeft : 0;
-    const prevTop = sheetScroll ? sheetScroll.scrollTop : 0;
-
-    // Preserve the existing bitmap with a GPU blit instead of an ImageData
-    // round-trip; this keeps growth instant while writing.
-    const backup = document.createElement('canvas');
-    backup.width = canvas.width;
-    backup.height = canvas.height;
-    backup.getContext('2d').drawImage(canvas, 0, 0);
-
-    logicalWidth = newW;
-    logicalHeight = newH;
-    sizeCanvasPair();
-    paintPaper();
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(backup, 0, 0);
-    ctx.restore();
-
-    if (sheetScroll) {
-      sheetScroll.scrollLeft = prevLeft;
-      sheetScroll.scrollTop = prevTop;
-    }
+    // Never grow the backing store past the Safari pixel cap: an oversize
+    // resize blanks the canvas and looks exactly like a sheet reset.
+    const fitted = fitWithinPixelCap(newW, newH);
+    resizePreserving(fitted.w, fitted.h);
   }
 
   function commitOp(op) {
@@ -235,14 +262,21 @@
     if (ops.length > MAX_HISTORY) ops.shift();
     redoOps = [];
     hasInk = true;
+    if (op.type === 'group') {
+      strokeCount += (op.ops || []).filter((o) => o.type === 'stroke' && !o.erase).length;
+    } else if (op.type === 'stroke' && op.erase) eraseCount += 1;
+    else if (op.type === 'stroke') strokeCount += 1;
     updateHistoryBtns();
+    notifyChange();
   }
 
   function undo() {
     if (ops.length === 0) return;
     redoOps.push(ops.pop());
+    undoCount += 1;
     redrawInk();
     updateHistoryBtns();
+    notifyChange();
   }
 
   function redo() {
@@ -250,6 +284,7 @@
     ops.push(redoOps.pop());
     redrawInk();
     updateHistoryBtns();
+    notifyChange();
   }
 
   function updateHistoryBtns() {
@@ -408,6 +443,7 @@
       }
       e.preventDefault();
       activePointerId = e.pointerId;
+      lastInputDevice = e.pointerType || lastInputDevice;
       try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       startStroke(e);
     }, { passive: false });
@@ -475,6 +511,9 @@
     // the pen. The eraser also auto-reverts after one stroke.
     if (!inField && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const k = e.key.toLowerCase();
+      if (k === '+' || k === '=') { e.preventDefault(); setZoom(viewZoom * 1.25); return; }
+      if (k === '-' || k === '_') { e.preventDefault(); setZoom(viewZoom / 1.25); return; }
+      if (k === '0') { e.preventDefault(); setZoom(1); return; }
       if (k === 'e') {
         e.preventDefault();
         setErase(!isErasing);
@@ -561,17 +600,24 @@
       x: (e.touches[0].clientX + e.touches[1].clientX) / 2,
       y: (e.touches[0].clientY + e.touches[1].clientY) / 2,
     });
+    const touchDistance = (e) => Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY
+    );
 
     sheetScroll.addEventListener('touchstart', (e) => {
-      if (e.touches.length < 2 || penSeen) return;
+      // Two fingers are always the pinch/pan gesture — even after Apple
+      // Pencil use (penSeen only palm-rejects *single* touch strokes).
+      if (e.touches.length < 2) return;
       e.preventDefault();
       cancelStroke();
       const mid = touchMidpoint(e);
+      const cr = canvas.getBoundingClientRect();
       multiTouchPan = {
-        x: mid.x,
-        y: mid.y,
-        left: sheetScroll.scrollLeft,
-        top: sheetScroll.scrollTop,
+        d0: Math.max(10, touchDistance(e)),
+        z0: viewZoom,
+        anchorX: Math.min(Math.max((mid.x - cr.left) * logicalWidth / cr.width, 0), logicalWidth),
+        anchorY: Math.min(Math.max((mid.y - cr.top) * logicalHeight / cr.height, 0), logicalHeight),
       };
       sheetScroll.style.cursor = 'grabbing';
     }, { passive: false, capture: true });
@@ -579,9 +625,26 @@
     sheetScroll.addEventListener('touchmove', (e) => {
       if (!multiTouchPan || e.touches.length < 2) return;
       e.preventDefault();
+      // Continuous pinch zoom anchored to the finger midpoint, with pan as
+      // the zero-scale-change case of the same formula.
       const mid = touchMidpoint(e);
-      sheetScroll.scrollLeft = multiTouchPan.left - (mid.x - multiTouchPan.x);
-      sheetScroll.scrollTop = multiTouchPan.top - (mid.y - multiTouchPan.y);
+      const target = Math.min(
+        MAX_ZOOM,
+        Math.max(MIN_ZOOM, multiTouchPan.z0 * touchDistance(e) / multiTouchPan.d0)
+      );
+      if (Math.round(target * 100) !== Math.round(viewZoom * 100)) {
+        setZoom(target, false);
+      }
+      const cr = canvas.getBoundingClientRect();
+      const sr = sheetScroll.getBoundingClientRect();
+      const offX = (cr.left - sr.left) + sheetScroll.scrollLeft;
+      const offY = (cr.top - sr.top) + sheetScroll.scrollTop;
+      sheetScroll.scrollLeft = Math.max(
+        0, offX + multiTouchPan.anchorX * cr.width / logicalWidth - (mid.x - sr.left)
+      );
+      sheetScroll.scrollTop = Math.max(
+        0, offY + multiTouchPan.anchorY * cr.height / logicalHeight - (mid.y - sr.top)
+      );
     }, { passive: false, capture: true });
 
     const endMultiTouchPan = (e) => {
@@ -707,7 +770,12 @@
     });
   }
 
+  // Non-destructive reset slot: clear() parks the full state here first, so
+  // an accidental Reset (or any other clear) can be undone in one tap.
+  let lastClearedState = null;
+
   function clear() {
+    if (ops.length > 0) lastClearedState = serializeState();
     ops = [];
     redoOps = [];
     currentOp = null;
@@ -725,6 +793,18 @@
       sheetScroll.scrollLeft = 0;
       sheetScroll.scrollTop = 0;
     }
+    notifyChange();
+  }
+
+  function undoClear() {
+    if (!lastClearedState) return false;
+    const snap = lastClearedState;
+    lastClearedState = null;
+    return restoreState(snap);
+  }
+
+  function hasLastCleared() {
+    return !!lastClearedState;
   }
 
   function setPaper(style) {
@@ -742,8 +822,253 @@
     return true;
   }
 
+  /* =======================================================================
+     Ink bounds, selection copy, and lossless canvas growth helpers.
+     (Answer-region cropping was replaced by the multi-sheet rough-work
+     model in whiteboard-app.js; submission is always the main sheet.)
+     ======================================================================= */
+  function collectPoints(op, out) {
+    if (!op) return;
+    if (op.type === 'group') {
+      (op.ops || []).forEach((o) => collectPoints(o, out));
+    } else if (op.type === 'stroke' && !op.erase && Array.isArray(op.points)) {
+      op.points.forEach((pt) => out.push({ x: pt.x, y: pt.y }));
+    } else if (op.type === 'text') {
+      const fs = op.fontSize || 22;
+      out.push({ x: op.x, y: op.y });
+      out.push({ x: op.x + String(op.text || '').length * fs * 0.6, y: op.y + fs });
+    }
+  }
+
+  function opsBounds(opList) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const pts = [];
+    (opList || []).forEach((op) => collectPoints(op, pts));
+    pts.forEach((pt) => {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y > maxY) maxY = pt.y;
+    });
+    return maxX >= 0 && isFinite(minX) ? { minX, minY, maxX, maxY } : null;
+  }
+
+  function inkLogicalBounds() {
+    return opsBounds(ops);
+  }
+
+  function getLogicalSize() {
+    return { width: logicalWidth, height: logicalHeight };
+  }
+
+  // Copy the parts of ops inside rect (source-sheet coords), splitting
+  // strokes at the boundary. Eraser ops are not transferred: the destination
+  // area on the main sheet is blank, so there is nothing to erase there.
+  function copyOpsInRect(opList, rect) {
+    const out = [];
+    function visit(op) {
+      if (!op) return;
+      if (op.type === 'group') { (op.ops || []).forEach(visit); return; }
+      if (op.type === 'text') {
+        if (op.x >= rect.x && op.x <= rect.x + rect.w && op.y >= rect.y && op.y <= rect.y + rect.h) {
+          out.push({ ...op });
+        }
+        return;
+      }
+      if (op.type !== 'stroke' || op.erase || !Array.isArray(op.points)) return;
+      let run = [];
+      const flush = () => {
+        if (run.length) {
+          out.push({ type: 'stroke', erase: false, color: op.color, size: op.size, points: run });
+        }
+        run = [];
+      };
+      op.points.forEach((pt) => {
+        if (pt.x >= rect.x && pt.x <= rect.x + rect.w && pt.y >= rect.y && pt.y <= rect.y + rect.h) {
+          run.push({ x: pt.x, y: pt.y });
+        } else {
+          flush();
+        }
+      });
+      flush();
+    }
+    (opList || []).forEach(visit);
+    return out;
+  }
+
+  // Resize backing store without losing live pixels: snapshot blit first,
+  // replay vector ops if the bitmap snapshot is unavailable. Callers must
+  // keep the result under fitWithinPixelCap().
+  function resizePreserving(newW, newH) {
+    if (newW === logicalWidth && newH === logicalHeight) return;
+    const prevLeft = sheetScroll ? sheetScroll.scrollLeft : 0;
+    const prevTop = sheetScroll ? sheetScroll.scrollTop : 0;
+    let backup = null;
+    try {
+      backup = document.createElement('canvas');
+      backup.width = canvas.width;
+      backup.height = canvas.height;
+      backup.getContext('2d').drawImage(canvas, 0, 0);
+    } catch (_) {
+      backup = null;
+    }
+    logicalWidth = newW;
+    logicalHeight = newH;
+    sizeCanvasPair();
+    paintPaper();
+    if (backup && backup.width > 0 && backup.height > 0) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(backup, 0, 0);
+      ctx.restore();
+    } else {
+      redrawInk();
+    }
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    if (sheetScroll) {
+      sheetScroll.scrollLeft = prevLeft;
+      sheetScroll.scrollTop = prevTop;
+    }
+  }
+
+  // Append a copied rough-work block as one undoable group op, growing the
+  // sheet height if needed. Returns false when there is nothing to append.
+  function appendCopyGroup(subOps, neededHeight) {
+    if (!subOps || !subOps.length) return false;
+    const targetH = Math.max(logicalHeight, Math.ceil(neededHeight || 0));
+    if (targetH !== logicalHeight) {
+      const fitted = fitWithinPixelCap(logicalWidth, targetH);
+      resizePreserving(logicalWidth, fitted.h);
+    }
+    const group = { type: 'group', ops: subOps };
+    commitOp(group);
+    drawOp(group);
+    return true;
+  }
+
+
+  function baseDisplayWidth() {
+    const avail = sheetScroll ? sheetScroll.clientWidth - 86 : 900;
+    return Math.min(900, Math.max(280, avail || 900));
+  }
+
+  function applyZoomWidth() {
+    if (!sheetEl) return;
+    if (viewZoom === 1) {
+      sheetEl.style.removeProperty('width');
+      sheetEl.style.removeProperty('max-width');
+    } else {
+      sheetEl.style.setProperty('width', (baseDisplayWidth() * viewZoom) + 'px', 'important');
+      sheetEl.style.setProperty('max-width', 'none', 'important');
+    }
+    if (zoomLevelLabel) zoomLevelLabel.textContent = Math.round(viewZoom * 100) + '%';
+  }
+
+  function setZoom(z, keepCenter = true) {
+    const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(z * 100) / 100));
+    if (next === viewZoom) return;
+    let fx = 0.5, fy = 0.5;
+    if (keepCenter && sheetScroll && sheetScroll.scrollWidth > 0) {
+      fx = (sheetScroll.scrollLeft + sheetScroll.clientWidth / 2) / sheetScroll.scrollWidth;
+      fy = (sheetScroll.scrollTop + sheetScroll.clientHeight / 2) / sheetScroll.scrollHeight;
+    }
+    viewZoom = next;
+    applyZoomWidth();
+    if (keepCenter && sheetScroll) {
+      sheetScroll.scrollLeft = Math.max(0, fx * sheetScroll.scrollWidth - sheetScroll.clientWidth / 2);
+      sheetScroll.scrollTop = Math.max(0, fy * sheetScroll.scrollHeight - sheetScroll.clientHeight / 2);
+    }
+    notifyChange();
+  }
+
+  function getZoom() { return viewZoom; }
+
+  if (zoomInBtn) zoomInBtn.addEventListener('click', () => setZoom(viewZoom * 1.25));
+  if (zoomOutBtn) zoomOutBtn.addEventListener('click', () => setZoom(viewZoom / 1.25));
+  if (zoomResetBtn) zoomResetBtn.addEventListener('click', () => setZoom(1));
+  if (sheetScroll) {
+    sheetScroll.addEventListener('wheel', (e) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        setZoom(viewZoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
+      }
+    }, { passive: false });
+    // Stop Safari's own page pinch-zoom from competing with sheet pinch.
+    sheetScroll.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+    sheetScroll.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
+  }
+
+  /* =======================================================================
+     Draft serialization (autosave / resume / undo-reset snapshots)
+     ======================================================================= */
+  function serializeOp(op) {
+    if (op.type === 'group') return { type: 'group', ops: (op.ops || []).map(serializeOp) };
+    if (op.type === 'text') return { ...op };
+    return {
+      ...op,
+      points: (op.points || []).map((p) => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 })),
+    };
+  }
+
+  function serializeState() {
+    return {
+      v: 1,
+      savedAt: Date.now(),
+      logicalWidth,
+      logicalHeight,
+      paperStyle,
+      zoom: viewZoom,
+      ops: ops.map(serializeOp),
+    };
+  }
+
+  function finiteOr(v, fallback) {
+    return typeof v === 'number' && isFinite(v) ? v : fallback;
+  }
+
+  function isValidOp(op) {
+    if (!op || typeof op !== 'object') return false;
+    if (op.type === 'group') return Array.isArray(op.ops) && op.ops.every(isValidOp);
+    if (op.type === 'text') return typeof op.text === 'string' && op.text.length > 0;
+    return Array.isArray(op.points) && op.points.length > 0 &&
+      op.points.every((p) => p && isFinite(p.x) && isFinite(p.y));
+  }
+
+  function restoreState(state) {
+    if (!state || !Array.isArray(state.ops)) return false;
+    logicalWidth = Math.min(Math.max(finiteOr(state.logicalWidth, INITIAL_WIDTH), 200), MAX_WIDTH);
+    logicalHeight = Math.min(Math.max(finiteOr(state.logicalHeight, INITIAL_HEIGHT), 200), MAX_HEIGHT);
+    sizeCanvasPair();
+    if (state.paperStyle) setPaper(state.paperStyle); else paintPaper();
+    ops = state.ops.filter(isValidOp).map(serializeOp);
+    redoOps = [];
+    currentOp = null;
+    drawing = false;
+    hasInk = ops.length > 0;
+    redrawInk();
+    updateHistoryBtns();
+    notifyChange();
+    return true;
+  }
+
+  function getTelemetry() {
+    return { strokeCount, undoCount, eraseCount, lastInputDevice };
+  }
+
+  function onChange(fn) {
+    if (typeof fn === 'function') changeListeners.push(fn);
+  }
+
   initCanvas();
   updateHistoryBtns();
 
-  window.Whiteboard = { getCroppedJpeg, clear, setPaper, isEmpty, addText };
+  window.Whiteboard = {
+    getCroppedJpeg, clear, setPaper, isEmpty, addText,
+    setZoom, getZoom,
+    getLogicalSize, getInkBounds: inkLogicalBounds,
+    copyOpsInRect, opsBounds, appendCopyGroup,
+    serializeState, restoreState,
+    undoClear, hasLastCleared,
+    onChange, getTelemetry,
+  };
 })();

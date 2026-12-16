@@ -6,7 +6,7 @@
   <title>Whiteboard — Live Session</title>
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
-  <link rel="stylesheet" href="/static/whiteboard.css?v=45">
+  <link rel="stylesheet" href="/static/whiteboard.css?v=48">
 
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
@@ -37,6 +37,15 @@
     <button id="submitBtn" class="primary">Submit Work</button>
     <button id="resetBtn">Reset Sheet</button>
     <input type="hidden" id="curriculum" value="VCE">
+  </div>
+
+  <!-- ========== AUTOSAVE / UNDO-RESET BANNER ========== -->
+  <div id="resumeBanner" class="resume-banner hidden" role="region" aria-live="polite">
+    <span id="resumeBannerText"></span>
+    <span class="resume-banner-actions">
+      <button type="button" id="resumeDraftBtn">Keep my work</button>
+      <button type="button" id="discardDraftBtn" class="danger">Discard</button>
+    </span>
   </div>
 
   <!-- ========== QUESTION BOX ========== -->
@@ -79,6 +88,21 @@
       <div id="historyDetail" class="lp-detail"></div>
     </div>
   </aside>
+
+  <!-- ========== SHEET TABS: MAIN + ROUGH STAGES ========== -->
+  <div id="sheetTabs" class="sheet-tabs">
+    <div class="sheet-tab-list" role="tablist" aria-label="Sheets">
+      <button type="button" id="tabMainBtn" class="sheet-tab active" data-sheet="main" role="tab">Main sheet</button>
+      <span id="stageTabs"></span>
+      <button type="button" id="newStageBtn" class="sheet-tab add" title="New rough sheet">+ Rough</button>
+    </div>
+    <div class="sheet-tab-actions">
+      <span id="sheetModeNote" class="sheet-mode-note">Main sheet · submitted</span>
+      <button type="button" id="backToMainBtn" class="sheet-action hidden">← Back to Main</button>
+      <button type="button" id="selectToolBtn" class="sheet-action hidden" title="Select an area of rough work to copy to Main">✂ Select area</button>
+      <button type="button" id="trashStageBtn" class="sheet-action danger hidden" title="Trash this rough sheet">🗑 Trash rough sheet</button>
+    </div>
+  </div>
 
   <!-- ========== SHEET ========== -->
   <div class="sheet-scroll" id="sheetScroll">
@@ -126,6 +150,16 @@
 
       <button class="tool-btn" id="undoBtn" title="Undo" disabled>↩</button>
       <button class="tool-btn" id="redoBtn" title="Redo" disabled>↪</button>
+
+      <div class="rail-divider"></div>
+      <div class="rail-label">Zoom</div>
+      <div class="zoom-controls">
+        <button class="tool-btn small" id="zoomOutBtn" type="button" title="Zoom out (−)">−</button>
+        <span id="zoomLevelLabel" class="zoom-level">100%</span>
+        <button class="tool-btn small" id="zoomInBtn" type="button" title="Zoom in (+)">+</button>
+        <button class="tool-btn small" id="zoomResetBtn" type="button" title="Reset zoom (0)">⌂</button>
+      </div>
+</button>
     </div>
   </div>
 
@@ -163,9 +197,9 @@
     </div>
   </div>
 
-  <script src="/static/whiteboard.js?v=46"></script>
+  <script src="/static/whiteboard.js?v=49"></script>
   <script src="/static/math-ui.js?v=25"></script>
-  <script src="/static/whiteboard-app.js?v=58"></script>
+  <script src="/static/whiteboard-app.js?v=60"></script>
   <script>
     (function () {
       const rail = document.getElementById('sideToolbar');
