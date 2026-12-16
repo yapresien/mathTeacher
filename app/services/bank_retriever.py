@@ -10,7 +10,9 @@ def load_exemplars(
     limit: int = 8,
 ) -> List[Dict]:
     """Load matching textbook exemplars from training/artifacts/<topic>/bank.jsonl."""
-    slug = (topic or "differentiation").strip().lower().replace(" ", "_")
+    from training.topics import get_topic_module
+
+    slug = get_topic_module(topic or "differentiation").TOPIC_SLUG
     candidates = [
         Path("training/artifacts") / slug / "bank.jsonl",
         Path("training/data/syllabus_bank.jsonl"),

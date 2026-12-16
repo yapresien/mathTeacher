@@ -76,6 +76,22 @@ def build_default_stages(
         ),
     ]
 
+def split_train_eval(
+    rows: List[List[Dict[str, str]]],
+    eval_fraction: float = 0.1,
+    seed: int = 42,
+) -> tuple[List[List[Dict[str, str]]], List[List[Dict[str, str]]]]:
+    """Deterministic shuffled held-out split (last eval_fraction rows are eval)."""
+    import random as _random
+
+    shuffled = list(rows)
+    _random.Random(seed).shuffle(shuffled)
+    if eval_fraction <= 0 or len(shuffled) < 10:
+        return shuffled, []
+    n_eval = max(1, int(round(len(shuffled) * eval_fraction)))
+    return shuffled[:-n_eval], shuffled[-n_eval:]
+
+
 def train_two_stage_lora(
     base_model: str,
     sft_dir: Path = Path("data/sft"),
@@ -83,6 +99,9 @@ def train_two_stage_lora(
     lora_r: int = 16,
     lora_alpha: int = 32,
     stage2_only: bool = False,
+    eval_fraction: float = 0.1,
+    max_steps: int | None = None,
+    seed: int = 42,
 ) -> None:
     """Run Stage 1 (METHODS) followed by Stage 2 (METHODS + SPECIALIST) LoRA SFT."""
     import torch
@@ -128,23 +147,36 @@ def train_two_stage_lora(
     encode_fn = lambda s: tokenizer.encode(s, add_special_tokens=False)
     collator = DataCollatorForSeq2Seq(tokenizer=tokenizer, pad_to_multiple_of=8)
 
-    for stage in stages:
+    for stage_idx, stage in enumerate(stages):
         raw_rows = load_jsonl_messages(stage.data_path)
-        dataset = [
-            tokenize_completion_only(
-                msgs,
-                encode_fn=encode_fn,
-                eos_token_id=int(tokenizer.eos_token_id),
-                max_seq_len=stage.max_seq_len,
-            )
-            for msgs in raw_rows
-        ]
+        train_rows, eval_rows = split_train_eval(
+            raw_rows, eval_fraction=eval_fraction, seed=seed + stage_idx
+        )
+        print(
+            f"[{stage.name}] train={len(train_rows)} eval={len(eval_rows)} "
+            f"(from {len(raw_rows)} rows in {stage.data_path})"
+        )
+
+        def _tokenize(rows: List[List[Dict[str, str]]]) -> List[Dict[str, List[int]]]:
+            return [
+                tokenize_completion_only(
+                    msgs,
+                    encode_fn=encode_fn,
+                    eos_token_id=int(tokenizer.eos_token_id),
+                    max_seq_len=stage.max_seq_len,
+                )
+                for msgs in rows
+            ]
+
+        dataset = _tokenize(train_rows)
+        eval_dataset = _tokenize(eval_rows) if eval_rows else None
         stage.output_dir.mkdir(parents=True, exist_ok=True)
         trainer = Trainer(
             model=model,
             args=TrainingArguments(
                 output_dir=str(stage.output_dir),
                 num_train_epochs=stage.epochs,
+                max_steps=max_steps if max_steps is not None else -1,
                 per_device_train_batch_size=stage.batch_size,
                 gradient_accumulation_steps=stage.grad_accum,
                 learning_rate=stage.learning_rate,
@@ -153,10 +185,14 @@ def train_two_stage_lora(
                 logging_steps=10,
                 save_strategy="epoch",
                 save_total_limit=1,
+                eval_strategy="epoch" if eval_dataset else "no",
+                per_device_eval_batch_size=stage.batch_size,
                 bf16=torch.cuda.is_available(),
                 report_to=[],
+                seed=seed,
             ),
             train_dataset=dataset,
+            eval_dataset=eval_dataset,
             data_collator=collator,
         )
         trainer.train()
@@ -179,6 +215,9 @@ if __name__ == "__main__":
     parser.add_argument("--lora-r", type=int, default=16)
     parser.add_argument("--lora-alpha", type=int, default=32)
     parser.add_argument("--stage2-only", action="store_true")
+    parser.add_argument("--eval-fraction", type=float, default=0.1)
+    parser.add_argument("--max-steps", type=int, default=None, help="Smoke-test cap per stage")
+    parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
     train_two_stage_lora(
         base_model=args.base_model,
@@ -187,4 +226,7 @@ if __name__ == "__main__":
         lora_r=args.lora_r,
         lora_alpha=args.lora_alpha,
         stage2_only=args.stage2_only,
+        eval_fraction=args.eval_fraction,
+        max_steps=args.max_steps,
+        seed=args.seed,
     )

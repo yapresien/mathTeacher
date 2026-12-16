@@ -9,6 +9,7 @@ import sys
 sys.path.append(str(Path(__file__).resolve().parents[2]))
 from training.topics import TOPIC_REGISTRY
 from training.topics.base import normalize_vce_log_notation
+from training.build_vce_dataset import build_prompt_messages
 
 QUESTION_ACTION_RE = re.compile(
     r"\b(?:find|show|prove|differentiate|determine|calculate|evaluate|state|verify|obtain|deduce|hence|express)\b|\?",
@@ -62,36 +63,10 @@ def main() -> None:
             continue
 
         cls = topic_mod.classify(q_text, q_latex, ans_latex)
-        track_rule = topic_mod.build_track_instruction(cls.track, cls.relation_form, cls.rule_composition)
-        system_msg = (
-            "You are an expert Grade 12 Mathematics teacher and exam writer.\n"
-            "Always write natural logarithms as \\log_e(x) and exact values using surds, \\pi, and fractions.\n"
-            f"{track_rule}\n"
-            "Write ONLY the unsolved question prompt in <text> (1-2 sentences, inline math inside \\( ... \\)).\n"
-            "Reply using ONLY <marks>, <text>, <latex>, and <answer> XML tags."
+        messages = build_prompt_messages(
+            topic_mod.TOPIC_SLUG, cls, "EXAM_1", q_text, q_latex, ans_latex
         )
-        user_msg = (
-            f"Topic: {cls.topic}\n"
-            f"Track: {cls.track}\n"
-            f"Relation: {cls.relation_form}\n"
-            f"Method: {cls.rule_composition}\n"
-            f"Marks: {cls.marks}"
-        )
-        assistant_msg = (
-            f"<marks>{cls.marks}</marks>\n"
-            f"<text>{q_text}</text>\n"
-            f"<latex>{q_latex}</latex>\n"
-            f"<answer>{ans_latex}</answer>"
-        )
-        buckets[(cls.track, cls.marks)].append(
-            {
-                "messages": [
-                    {"role": "system", "content": system_msg},
-                    {"role": "user", "content": user_msg},
-                    {"role": "assistant", "content": assistant_msg},
-                ]
-            }
-        )
+        buckets[(cls.track, cls.marks)].append({"messages": messages})
 
     if not buckets:
         out_path.write_text("", encoding="utf-8")

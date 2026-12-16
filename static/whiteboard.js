@@ -16,7 +16,7 @@
     console.error('whiteboard.js: canvases not found');
     return;
   }
-  const ctx      = canvas.getContext('2d', { willReadFrequently: true });
+  const ctx      = canvas.getContext('2d');
   const paperCtx = paperCanvas.getContext('2d');
 
   const drawBtn       = document.getElementById('drawBtn');
@@ -50,11 +50,13 @@
   let paperStyle = 'small-grid';
   let logicalWidth = INITIAL_WIDTH;
   let logicalHeight = INITIAL_HEIGHT;
-  let history = [];
-  let redoStack = [];
-  let textItems = [];
+  // Vector history: each committed stroke/text is a tiny op, so undo never
+  // needs full-canvas ImageData snapshots (which caused iPad memory pressure
+  // and multi-second hitches).
+  let ops = [];
+  let redoOps = [];
+  let currentOp = null;
   let activePointerId = null;
-  let strokeBeforeSnap = null;
   let hasInk = false;
 
   function activeWidth() {
@@ -120,49 +122,73 @@
     paperCtx.restore();
   }
 
-  function renderTextItems() {
-    for (const item of textItems) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.fillStyle = item.color;
-      ctx.font = `${item.fontSize}px system-ui, 'Segoe UI', Roboto, sans-serif`;
-      ctx.textBaseline = 'top';
-      ctx.fillText(item.text, item.x, item.y);
-      ctx.restore();
-    }
-  }
-
   function initCanvas() {
     sizeCanvasPair();
     paintPaper();
   }
 
-  function captureSnapshot() {
-    if (canvas.width === 0 || canvas.height === 0) return null;
-    try {
-      return {
-        w: canvas.width,
-        h: canvas.height,
-        data: ctx.getImageData(0, 0, canvas.width, canvas.height),
-        texts: textItems.map(t => ({ ...t }))
-      };
-    } catch (e) {
-      return null;
+  function applyOpStyle(op) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = op.size;
+    if (op.erase) {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.strokeStyle = 'rgba(0,0,0,1)';
+      ctx.fillStyle = 'rgba(0,0,0,1)';
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = op.color;
+      ctx.fillStyle = op.color;
     }
   }
 
-  function restoreSnapshot(snap) {
-    if (!snap) return;
-    const off = document.createElement('canvas');
-    off.width = snap.w;
-    off.height = snap.h;
-    off.getContext('2d').putImageData(snap.data, 0, 0);
+  function drawTextOp(op) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = op.color;
+    ctx.font = `${op.fontSize}px system-ui, 'Segoe UI', Roboto, sans-serif`;
+    ctx.textBaseline = 'top';
+    ctx.fillText(op.text, op.x, op.y);
+    ctx.restore();
+  }
+
+  function drawStrokeOp(op) {
+    const pts = op.points;
+    if (!pts || pts.length === 0) return;
+    ctx.save();
+    applyOpStyle(op);
+    if (pts.length === 1) {
+      ctx.beginPath();
+      ctx.arc(pts[0].x, pts[0].y, op.size / 2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Midpoint quadratics keep the line smooth and remove pen jitter.
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const mx = (pts[i].x + pts[i + 1].x) / 2;
+        const my = (pts[i].y + pts[i + 1].y) / 2;
+        ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+      }
+      const last = pts[pts.length - 1];
+      ctx.lineTo(last.x, last.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawOp(op) {
+    if (op.type === 'text') drawTextOp(op);
+    else drawStrokeOp(op);
+  }
+
+  function redrawInk() {
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(off, 0, 0);
     ctx.restore();
-    textItems = (snap.texts || []).map(t => ({ ...t }));
+    for (const op of ops) drawOp(op);
+    hasInk = ops.length > 0;
   }
 
   function ensureSizeFor(x, y) {
@@ -181,13 +207,22 @@
 
     const prevLeft = sheetScroll ? sheetScroll.scrollLeft : 0;
     const prevTop = sheetScroll ? sheetScroll.scrollTop : 0;
-    const snap = captureSnapshot();
+
+    // Preserve the existing bitmap with a GPU blit instead of an ImageData
+    // round-trip; this keeps growth instant while writing.
+    const backup = document.createElement('canvas');
+    backup.width = canvas.width;
+    backup.height = canvas.height;
+    backup.getContext('2d').drawImage(canvas, 0, 0);
 
     logicalWidth = newW;
     logicalHeight = newH;
     sizeCanvasPair();
     paintPaper();
-    if (snap) restoreSnapshot(snap);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(backup, 0, 0);
+    ctx.restore();
 
     if (sheetScroll) {
       sheetScroll.scrollLeft = prevLeft;
@@ -195,35 +230,31 @@
     }
   }
 
-  function pushHistory(snap) {
-    if (!snap) return;
-    history.push(snap);
-    if (history.length > MAX_HISTORY) history.shift();
-    redoStack = [];
+  function commitOp(op) {
+    ops.push(op);
+    if (ops.length > MAX_HISTORY) ops.shift();
+    redoOps = [];
+    hasInk = true;
     updateHistoryBtns();
   }
 
   function undo() {
-    if (history.length === 0) return;
-    const prev = history.pop();
-    const curr = captureSnapshot();
-    if (curr) redoStack.push(curr);
-    restoreSnapshot(prev);
+    if (ops.length === 0) return;
+    redoOps.push(ops.pop());
+    redrawInk();
     updateHistoryBtns();
   }
 
   function redo() {
-    if (redoStack.length === 0) return;
-    const next = redoStack.pop();
-    const curr = captureSnapshot();
-    if (curr) history.push(curr);
-    restoreSnapshot(next);
+    if (redoOps.length === 0) return;
+    ops.push(redoOps.pop());
+    redrawInk();
     updateHistoryBtns();
   }
 
   function updateHistoryBtns() {
-    if (undoBtn) undoBtn.disabled = history.length === 0;
-    if (redoBtn) redoBtn.disabled = redoStack.length === 0;
+    if (undoBtn) undoBtn.disabled = ops.length === 0;
+    if (redoBtn) redoBtn.disabled = redoOps.length === 0;
   }
   function getLogicalCoords(e) {
     const rect = canvas.getBoundingClientRect();
@@ -246,57 +277,49 @@
     };
   }
 
-  function eraseVectorTextsAt(x, y) {
-    if (textItems.length === 0) return;
-    const r = eraserSize / 2;
-    textItems = textItems.filter(item => {
-      ctx.save();
-      ctx.font = `${item.fontSize}px system-ui, 'Segoe UI', Roboto, sans-serif`;
-      const w = ctx.measureText(item.text).width;
-      const h = item.fontSize * 1.2;
-      ctx.restore();
-      const hitX = x + r >= item.x && x - r <= item.x + w;
-      const hitY = y + r >= item.y && y - r <= item.y + h;
-      return !(hitX && hitY);
-    });
-  }
-
-  function drawDot(x, y) {
-    const w = activeWidth();
+  function liveBegin(x, y) {
+    const op = {
+      type: 'stroke',
+      erase: isErasing,
+      color: currentColor,
+      size: activeWidth(),
+      points: [{ x, y }],
+      midX: x,
+      midY: y
+    };
+    currentOp = op;
     ctx.save();
+    applyOpStyle(op);
     ctx.beginPath();
-    ctx.arc(x, y, w / 2, 0, Math.PI * 2);
-    if (isErasing) {
-      ctx.globalCompositeOperation = 'destination-out';
-      ctx.fillStyle = 'rgba(0,0,0,1)';
-      eraseVectorTextsAt(x, y);
-    } else {
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.fillStyle = currentColor;
-    }
+    ctx.arc(x, y, op.size / 2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
 
-  function drawSegment(x0, y0, x1, y1) {
-    const w = activeWidth();
+  function liveExtend(x, y) {
+    const op = currentOp;
+    if (!op) return;
+    const pts = op.points;
+    const prev = pts[pts.length - 1];
+    const dx = x - prev.x;
+    const dy = y - prev.y;
+    if (dx * dx + dy * dy < 0.36) return; // ignore sub-pixel jitter
+    pts.push({ x, y });
+
+    // Draw one quadratic from the previous midpoint to the new midpoint,
+    // using the sampled point as the control point. This gives smooth,
+    // ink-like curves without clearing/redrawing the whole canvas.
+    const midX = (prev.x + x) / 2;
+    const midY = (prev.y + y) / 2;
     ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = w;
-    if (isErasing) {
-      ctx.globalCompositeOperation = 'destination-out';
-      ctx.strokeStyle = 'rgba(0,0,0,1)';
-      eraseVectorTextsAt(x1, y1);
-    } else {
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.strokeStyle = currentColor;
-    }
+    applyOpStyle(op);
     ctx.beginPath();
-    ctx.moveTo(x0, y0);
-    ctx.lineTo(x1, y1);
+    ctx.moveTo(op.midX, op.midY);
+    ctx.quadraticCurveTo(prev.x, prev.y, midX, midY);
     ctx.stroke();
     ctx.restore();
+    op.midX = midX;
+    op.midY = midY;
   }
 
   function startStroke(e) {
@@ -309,8 +332,7 @@
     lastY = p.y;
     maxStrokeX = p.x;
     maxStrokeY = p.y;
-    strokeBeforeSnap = captureSnapshot();
-    drawDot(p.x, p.y);
+    liveBegin(p.x, p.y);
     if (!isErasing) hasInk = true;
   }
 
@@ -321,7 +343,7 @@
     const p = getLogicalCoords(e);
     if (p.x > maxStrokeX) maxStrokeX = p.x;
     if (p.y > maxStrokeY) maxStrokeY = p.y;
-    drawSegment(lastX, lastY, p.x, p.y);
+    liveExtend(p.x, p.y);
     lastX = p.x;
     lastY = p.y;
   }
@@ -329,9 +351,41 @@
   function endStroke() {
     if (!drawing) return;
     drawing = false;
-    pushHistory(strokeBeforeSnap);
-    strokeBeforeSnap = null;
+    const op = currentOp;
+    currentOp = null;
+    if (op) {
+      // Finish the tail of the smoothed curve.
+      const pts = op.points;
+      if (pts.length > 1) {
+        const last = pts[pts.length - 1];
+        ctx.save();
+        applyOpStyle(op);
+        ctx.beginPath();
+        ctx.moveTo(op.midX, op.midY);
+        ctx.lineTo(last.x, last.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+      commitOp(op);
+    }
+    const wasErasing = isErasing;
     ensureSizeFor(maxStrokeX, maxStrokeY);
+    // Quick eraser: drop back to the pen after one erase stroke so the
+    // next contact writes again without an extra tap.
+    if (wasErasing) setErase(false);
+  }
+
+  // A second finger means the user is panning, not drawing. Roll back the
+  // partial stroke started by the first finger before scrolling.
+  function cancelStroke() {
+    if (!drawing) return;
+    drawing = false;
+    if (activePointerId !== null) {
+      try { canvas.releasePointerCapture(activePointerId); } catch (_) {}
+      activePointerId = null;
+    }
+    currentOp = null;
+    redrawInk();
   }
 
   let penSeen = false;
@@ -339,6 +393,8 @@
   if (window.PointerEvent) {
     canvas.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
+      // The second touch is reserved for two-finger panning.
+      if (e.pointerType === 'touch' && e.isPrimary === false) return;
       if (e.pointerType === 'pen') {
         penSeen = true;
         // If palm touch was captured first, preempt it immediately for Apple Pencil
@@ -356,30 +412,37 @@
       startStroke(e);
     }, { passive: false });
 
-    canvas.addEventListener('pointermove', (e) => {
+    const handleMove = (e) => {
       if (e.pointerId !== activePointerId) return;
-      e.preventDefault();
+      if (e.cancelable) e.preventDefault();
       const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null;
       if (events && events.length > 0) {
         for (const ce of events) moveStroke(ce);
       } else {
         moveStroke(e);
       }
-    }, { passive: false });
+    };
+    // Raw pointer updates bypass the browser's frame-aligned event
+    // coalescing, cutting Apple Pencil latency on iPadOS/Chrome.
+    window.addEventListener('pointermove', handleMove, { passive: false });
 
-    canvas.addEventListener('pointerup', (e) => {
+    const finishPointer = (e) => {
       if (e.pointerId === activePointerId) {
         try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
         activePointerId = null;
         endStroke();
       }
-    });
-    canvas.addEventListener('pointercancel', (e) => {
-      if (e.pointerId === activePointerId) {
-        activePointerId = null;
-        endStroke();
-      }
-    });
+    };
+    window.addEventListener('pointerup', finishPointer);
+    window.addEventListener('pointercancel', finishPointer);
+
+    // Block Safari Scribble / text-selection / palm scroll while writing with Pencil
+    canvas.addEventListener('touchstart', (e) => {
+      if (penSeen || e.touches.length === 1) e.preventDefault();
+    }, { passive: false });
+    canvas.addEventListener('touchmove', (e) => {
+      if (penSeen || drawing) e.preventDefault();
+    }, { passive: false });
   } else {
     canvas.addEventListener('touchstart', (e) => { if (e.touches.length === 1) { e.preventDefault(); startStroke(e); } }, { passive: false });
     canvas.addEventListener('touchmove', (e) => { if (e.touches.length === 1) { e.preventDefault(); moveStroke(e); } }, { passive: false });
@@ -407,6 +470,22 @@
   window.addEventListener('keydown', (e) => {
     const tag = (document.activeElement && document.activeElement.tagName) || '';
     const inField = (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT');
+
+    // Quick pen / eraser shortcuts: E toggles the eraser, P or B returns to
+    // the pen. The eraser also auto-reverts after one stroke.
+    if (!inField && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'e') {
+        e.preventDefault();
+        setErase(!isErasing);
+        return;
+      }
+      if (k === 'p' || k === 'b') {
+        e.preventDefault();
+        setErase(false);
+        return;
+      }
+    }
 
     if ((e.ctrlKey || e.metaKey) && !inField) {
       const k = e.key.toLowerCase();
@@ -475,14 +554,68 @@
     sheetScroll.addEventListener('pointermove', movePan);
     sheetScroll.addEventListener('pointerup', endPan);
     sheetScroll.addEventListener('pointercancel', endPan);
+
+    // Tablet gesture: two fingers pan the sheet without drawing.
+    let multiTouchPan = null;
+    const touchMidpoint = (e) => ({
+      x: (e.touches[0].clientX + e.touches[1].clientX) / 2,
+      y: (e.touches[0].clientY + e.touches[1].clientY) / 2,
+    });
+
+    sheetScroll.addEventListener('touchstart', (e) => {
+      if (e.touches.length < 2 || penSeen) return;
+      e.preventDefault();
+      cancelStroke();
+      const mid = touchMidpoint(e);
+      multiTouchPan = {
+        x: mid.x,
+        y: mid.y,
+        left: sheetScroll.scrollLeft,
+        top: sheetScroll.scrollTop,
+      };
+      sheetScroll.style.cursor = 'grabbing';
+    }, { passive: false, capture: true });
+
+    sheetScroll.addEventListener('touchmove', (e) => {
+      if (!multiTouchPan || e.touches.length < 2) return;
+      e.preventDefault();
+      const mid = touchMidpoint(e);
+      sheetScroll.scrollLeft = multiTouchPan.left - (mid.x - multiTouchPan.x);
+      sheetScroll.scrollTop = multiTouchPan.top - (mid.y - multiTouchPan.y);
+    }, { passive: false, capture: true });
+
+    const endMultiTouchPan = (e) => {
+      if (e.touches.length < 2 && multiTouchPan) {
+        multiTouchPan = null;
+        sheetScroll.style.cursor = spaceHeld ? 'grab' : '';
+      }
+    };
+    sheetScroll.addEventListener('touchend', endMultiTouchPan, { capture: true });
+    sheetScroll.addEventListener('touchcancel', endMultiTouchPan, { capture: true });
   }
+
+  // Always-visible quick tool toggle next to the drawing palette.
+  const quickToolBtn = document.createElement('button');
+  quickToolBtn.id = 'quickToolBtn';
+  quickToolBtn.type = 'button';
+  quickToolBtn.className = 'rail-quick';
+  quickToolBtn.title = 'Toggle pen / eraser (E)';
+  quickToolBtn.setAttribute('aria-label', 'Toggle pen or eraser');
+  const sideToolbarEl = document.getElementById('sideToolbar');
+  if (sideToolbarEl) sideToolbarEl.appendChild(quickToolBtn);
 
   function setErase(mode) {
     isErasing = mode;
     if (eraseBtn) eraseBtn.classList.toggle('active', mode);
     if (drawBtn) drawBtn.classList.toggle('active', !mode);
     canvas.style.cursor = mode ? 'cell' : 'crosshair';
+    quickToolBtn.textContent = mode ? '🧽' : '✏️';
+    quickToolBtn.classList.toggle('erasing', mode);
+    quickToolBtn.title = mode ? 'Erasing — tap for pen (E)' : 'Tap for eraser (E)';
   }
+
+  quickToolBtn.addEventListener('click', () => setErase(!isErasing));
+  setErase(false);
 
   if (drawBtn) drawBtn.addEventListener('click', () => setErase(false));
   if (eraseBtn) eraseBtn.addEventListener('click', () => setErase(true));
@@ -516,17 +649,21 @@
   function addText(text, x, y, fontSize = 22) {
     const clean = String(text || '').trim();
     if (!clean) return;
-    pushHistory(captureSnapshot());
-    textItems.push({ text: clean, x, y, color: currentColor, fontSize });
-    renderTextItems();
-    hasInk = true;
+    const op = { type: 'text', text: clean, x, y, color: currentColor, fontSize };
+    drawTextOp(op);
+    commitOp(op);
     ensureSizeFor(x + clean.length * fontSize * 0.6, y + fontSize * 1.5);
   }
 
   function cropBounds() {
-    const snap = captureSnapshot();
-    if (!snap) return null;
-    const { data, w, h } = snap;
+    let data;
+    try {
+      data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    } catch (e) {
+      return null;
+    }
+    const w = canvas.width;
+    const h = canvas.height;
     let minX = w, minY = h, maxX = -1, maxY = -1;
     for (let y = 0; y < h; y += 2) {
       for (let x = 0; x < w; x += 2) {
@@ -571,14 +708,17 @@
   }
 
   function clear() {
-    history = [];
-    redoStack = [];
-    textItems = [];
+    ops = [];
+    redoOps = [];
+    currentOp = null;
     hasInk = false;
     logicalWidth = INITIAL_WIDTH;
     logicalHeight = INITIAL_HEIGHT;
     sizeCanvasPair();
-    ctx.clearRect(0, 0, logicalWidth, logicalHeight);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
     paintPaper();
     updateHistoryBtns();
     if (sheetScroll) {
@@ -594,12 +734,12 @@
   }
 
   function isEmpty() {
-    if (!hasInk && textItems.length === 0) return true;
+    if (!hasInk) return true;
     const img = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     for (let i = 3; i < img.length; i += 16) {
       if (img[i] > 10) return false;
     }
-    return false;
+    return true;
   }
 
   initCanvas();

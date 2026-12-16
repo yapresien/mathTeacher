@@ -12,8 +12,9 @@ import sympy as sp
 sys.path.append(str(Path(__file__).resolve().parents[2]))
 from app.services.math_validator import parse_sympy, solve_reference_latex
 from app.utils.xml_parser import extract_tag
-from training.topics import differentiation as diff_topic
-from training.topics.base import normalize_vce_log_notation
+from training.build_vce_dataset import build_system_prompt, build_user_prompt
+from training.topics import get_topic_module
+from training.topics.base import TopicClassification, normalize_vce_log_notation
 
 OLLAMA_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
 client = OpenAI(base_url=OLLAMA_URL, api_key="ollama")
@@ -47,6 +48,63 @@ BASE_CASES: List[Tuple[str, str, str, int]] = [
     ("SPECIALIST", "implicit", "coupled_second_order_ode", 5),
 ]
 
+CASES_BY_TOPIC: Dict[str, List[Tuple[str, str, str, int]]] = {
+    "differentiation": BASE_CASES,
+    "functions_and_graphs": [
+        ("METHODS", "explicit", "domain_and_range", 2),
+        ("METHODS", "inverse", "inverse_function", 3),
+        ("METHODS", "explicit", "composite_function", 3),
+        ("METHODS", "explicit", "asymptotes", 3),
+        ("SPECIALIST", "explicit", "complex_numbers", 3),
+        ("SPECIALIST", "explicit", "partial_fractions", 4),
+        ("SPECIALIST", "implicit_conic", "conic_sections", 4),
+    ],
+    "exponentials_logs_and_trig": [
+        ("METHODS", "exponential", "exponential_equations", 2),
+        ("METHODS", "logarithmic", "logarithm_laws", 3),
+        ("METHODS", "trigonometric", "circular_functions", 3),
+        ("METHODS", "trigonometric", "equation_solving", 3),
+        ("SPECIALIST", "inverse_circular", "inverse_circular_trig", 3),
+        ("SPECIALIST", "trigonometric", "reciprocal_trig", 3),
+        ("SPECIALIST", "trigonometric", "compound_or_double_angle", 4),
+        ("SPECIALIST", "trigonometric", "linear_trig_combination", 4),
+    ],
+    "integration": [
+        ("METHODS", "indefinite", "antiderivative", 2),
+        ("METHODS", "definite", "definite_integral", 3),
+        ("METHODS", "definite", "area_calculation", 3),
+        ("METHODS", "definite", "average_value", 3),
+        ("SPECIALIST", "indefinite", "integration_by_substitution", 4),
+        ("SPECIALIST", "indefinite", "integration_by_parts", 4),
+        ("SPECIALIST", "definite", "inverse_circular_integral", 3),
+        ("SPECIALIST", "differential_equation", "differential_equation", 4),
+    ],
+    "probability_and_statistics": [
+        ("METHODS", "discrete", "binomial_distribution", 3),
+        ("METHODS", "continuous", "continuous_pdf", 3),
+        ("METHODS", "continuous", "normal_distribution", 3),
+        ("METHODS", "inferential", "statistical_inference", 3),
+        ("SPECIALIST", "discrete", "linear_combination_of_rvs", 3),
+        ("SPECIALIST", "inferential", "sample_mean_and_clt", 3),
+        ("SPECIALIST", "inferential", "confidence_interval_for_mean", 4),
+        ("SPECIALIST", "inferential", "hypothesis_testing", 4),
+    ],
+    "logic_and_proof": [
+        ("SPECIALIST", "deductive_proof", "direct_proof", 2),
+        ("SPECIALIST", "deductive_proof", "mathematical_induction", 3),
+        ("SPECIALIST", "deductive_proof", "proof_by_contrapositive", 3),
+        ("SPECIALIST", "deductive_proof", "proof_by_contradiction", 4),
+    ],
+    "vectors": [
+        ("SPECIALIST", "vector_3d", "vector_algebra", 2),
+        ("SPECIALIST", "vector_3d", "scalar_product_and_projection", 3),
+        ("SPECIALIST", "vector_3d", "vector_product", 3),
+        ("SPECIALIST", "vector_function", "vector_calculus", 4),
+        ("SPECIALIST", "vector_3d", "lines_and_planes_3d", 4),
+    ],
+}
+
+
 def _strip_delims(expr: str) -> str:
     cleaned = re.sub(r"\\\(|\\\)|\\\[|\\\]|\$\$|\$", "", expr or "")
     return cleaned.strip()
@@ -61,27 +119,27 @@ def _sympy_equivalent(student_ans: str, target_ans: str) -> bool:
     except Exception:
         return False
 
-def build_prompts(track: str, relation: str, method: str, marks: int) -> Tuple[str, str]:
-    track_rule = diff_topic.build_track_instruction(track, relation, method)
-    system_msg = (
-        "You are an expert Grade 12 Mathematics teacher and exam writer.\n"
-        "Always write natural logarithms as \\log_e(x) and exact values using surds, \\pi, and fractions.\n"
-        f"{track_rule}\n"
-        "Write ONLY the unsolved question prompt in <text> (1-2 sentences, inline math inside \\( ... \\)).\n"
-        "Reply using ONLY <marks>, <text>, <latex>, and <answer> XML tags."
+def build_prompts(
+    topic_slug: str, track: str, relation: str, method: str, marks: int
+) -> Tuple[str, str]:
+    topic_mod = get_topic_module(topic_slug)
+    cls = TopicClassification(
+        topic=topic_mod.TOPIC_LABEL,
+        track=track,
+        relation_form=relation,
+        rule_composition=method,
+        marks=marks,
+        promoted_reasons=[],
     )
-    user_msg = (
-        "Topic: Differentiation\n"
-        f"Track: {track}\n"
-        f"Relation: {relation}\n"
-        f"Method: {method}\n"
-        f"Marks: {marks}"
+    return (
+        build_system_prompt(topic_slug, track, relation, method),
+        build_user_prompt(cls),
     )
-    return system_msg, user_msg
 
-def evaluate_case(model: str, idx: int, case: Tuple[str, str, str, int]) -> Dict:
+def evaluate_case(model: str, idx: int, case: Tuple[str, str, str, int], topic_slug: str = "differentiation") -> Dict:
     expected_track, relation, method, marks = case
-    sys_msg, usr_msg = build_prompts(expected_track, relation, method, marks)
+    topic_mod = get_topic_module(topic_slug)
+    sys_msg, usr_msg = build_prompts(topic_slug, expected_track, relation, method, marks)
 
     t0 = time.perf_counter()
     resp = client.chat.completions.create(
@@ -116,14 +174,14 @@ def evaluate_case(model: str, idx: int, case: Tuple[str, str, str, int]) -> Dict
     notation_ok = "\\ln" not in f"{q_text} {q_latex} {ans_latex}"
 
     # 4. Track classification check via closed-world allowlist
-    cls = diff_topic.classify(
+    cls = topic_mod.classify(
         normalize_vce_log_notation(q_text),
         normalize_vce_log_notation(q_latex),
         normalize_vce_log_notation(ans_latex),
     )
     track_ok = cls.track == expected_track
 
-    # 5. SymPy symbolic derivative check (for pure derivative-function prompts)
+    # 5. SymPy symbolic check (differentiation reference, or indefinite integration)
     sympy_checked = False
     sympy_ok = None
     pure_deriv = bool(
@@ -137,13 +195,24 @@ def evaluate_case(model: str, idx: int, case: Tuple[str, str, str, int]) -> Dict
         q_text,
         flags=re.IGNORECASE | re.DOTALL,
     )
-    if q_latex and show_m:
+    if topic_slug == "differentiation" and q_latex and show_m:
         ref = solve_reference_latex(q_latex, "DIFFERENTIATION")
         if ref:
             sympy_checked = True
             sympy_ok = _sympy_equivalent(show_m.group(1), ref)
-    elif q_latex and pure_deriv and not has_followup:
+    elif topic_slug == "differentiation" and q_latex and pure_deriv and not has_followup:
         ref = solve_reference_latex(q_latex, "DIFFERENTIATION")
+        if ref:
+            sympy_checked = True
+            sympy_ok = _sympy_equivalent(ans_latex, ref)
+    elif (
+        topic_slug == "integration"
+        and q_latex
+        and "\\int" in q_latex
+        and not re.search(r"\\int_\{", q_latex)
+    ):
+        _m = re.match(r"\s*\\int\s+(.+?)\s*(?:\\,\s*dx|dx)\s*$", q_latex)
+        ref = solve_reference_latex(_m.group(1) if _m else q_latex, "INTEGRATION")
         if ref:
             sympy_checked = True
             sympy_ok = _sympy_equivalent(ans_latex, ref)
@@ -170,21 +239,32 @@ def evaluate_case(model: str, idx: int, case: Tuple[str, str, str, int]) -> Dict
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="mathmentor-differentiation:8b")
-    parser.add_argument("--repeats", type=int, default=1, help="Multiplier over the 20 base cases (e.g. 2 = 40 cases)")
-    parser.add_argument("--output", default="training/artifacts/differentiation/eval_report.jsonl")
+    parser.add_argument("--topic", default="differentiation")
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Defaults to mathmentor-differentiation:8b for differentiation, else mathmentor-vce:8b-r1-gen-val",
+    )
+    parser.add_argument("--repeats", type=int, default=1, help="Multiplier over the base cases for the topic")
+    parser.add_argument("--output", default=None)
     args = parser.parse_args()
 
-    cases = BASE_CASES * max(1, args.repeats)
-    out_path = Path(args.output)
+    topic_slug = get_topic_module(args.topic).TOPIC_SLUG
+    model = args.model or (
+        "mathmentor-differentiation:8b"
+        if topic_slug == "differentiation"
+        else "mathmentor-vce:8b-r1-gen-val"
+    )
+    cases = CASES_BY_TOPIC[topic_slug] * max(1, args.repeats)
+    out_path = Path(args.output or f"training/artifacts/{topic_slug}/eval_report.jsonl")
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     results: List[Dict] = []
-    print(f"Running {len(cases)} Differentiation eval cases against '{args.model}'...\n")
+    print(f"Running {len(cases)} {topic_slug} eval cases against '{model}'...\n")
 
     with out_path.open("w", encoding="utf-8") as f:
         for i, case in enumerate(cases, start=1):
-            rec = evaluate_case(args.model, i, case)
+            rec = evaluate_case(model, i, case, topic_slug=topic_slug)
             results.append(rec)
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             status = "PASS" if (rec["xml_ok"] and rec["no_leak"] and rec["track_ok"] and rec["sympy_ok"] is not False) else "FAIL"
@@ -193,8 +273,9 @@ def main() -> None:
                 f"| xml={int(rec['xml_ok'])} leak_free={int(rec['no_leak'])} sympy={rec['sympy_ok']} ({rec['latency_s']}s)"
             )
 
-    print("\n=== Differentiation Eval Scorecard ===")
-    for bucket in ["METHODS", "SPECIALIST", "OVERALL"]:
+    print(f"\n=== {topic_slug} Eval Scorecard ===")
+    buckets = [b for b in ["METHODS", "SPECIALIST"] if any(r["expected_track"] == b for r in results)]
+    for bucket in buckets + ["OVERALL"]:
         sub = results if bucket == "OVERALL" else [r for r in results if r["expected_track"] == bucket]
         n = len(sub)
         xml_rate = sum(r["xml_ok"] for r in sub) / n * 100

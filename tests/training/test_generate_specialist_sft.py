@@ -10,7 +10,7 @@ def test_generate_mixed_vce_sft_produces_both_tracks_across_all_topics(tmp_path)
 
     stage2_lines = (tmp_path / "stage2_mixed.jsonl").read_text(encoding="utf-8").splitlines()
     tracks = {
-        "<track>SPECIALIST</track>" in json.loads(line)["messages"][1]["content"]
+        "Track: SPECIALIST" in json.loads(line)["messages"][1]["content"]
         for line in stage2_lines
     }
     assert tracks == {True, False}

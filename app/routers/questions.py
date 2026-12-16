@@ -110,6 +110,10 @@ async def generate_practice_question(
             track.upper() if track.upper() in {"METHODS", "SPECIALIST"} else "METHODS"
         )
         topic_mod = get_topic_module(topic)
+        # Logic & Proof and Vectors are Specialist-only subjects: their classify()
+        # always returns SPECIALIST, so a METHODS request could never be accepted.
+        if topic_mod.TOPIC_SLUG in {"logic_and_proof", "vectors"}:
+            requested_track = "SPECIALIST"
         is_diff_topic = topic_mod.TOPIC_SLUG == "differentiation"
         wanted_skill = (target_sub_skill or "").strip().lower()
         print(
@@ -214,6 +218,34 @@ async def generate_practice_question(
                     ("inferential", "sample_mean_and_clt", 3, "Determine the distribution of the sample mean \\bar{X} using the Central Limit Theorem."),
                     ("inferential", "confidence_interval_for_mean", 4, "Construct a 95% confidence interval for the population mean \\mu."),
                     ("inferential", "hypothesis_testing", 4, "State H_0 and H_1 and evaluate a p-value for a hypothesis test."),
+                ],
+            },
+            "logic_and_proof": {
+                "METHODS": [
+                    ("deductive_proof", "direct_proof", 2, "Prove a direct divisibility or parity statement for an integer n."),
+                    ("deductive_proof", "mathematical_induction", 3, "Prove a sum formula by mathematical induction, evaluating the base case."),
+                    ("deductive_proof", "proof_by_contrapositive", 3, "Prove an implication using the contrapositive with an odd integer n = 2k + 1."),
+                    ("deductive_proof", "proof_by_contradiction", 4, "Prove a statement by contradiction, assuming the negation leads to a contradiction."),
+                ],
+                "SPECIALIST": [
+                    ("deductive_proof", "mathematical_induction", 4, "Prove a formula by mathematical induction showing base case, inductive hypothesis, and step."),
+                    ("deductive_proof", "proof_by_contrapositive", 3, "Prove a number-theory implication via the contrapositive."),
+                    ("deductive_proof", "proof_by_contradiction", 4, "Prove irrationality or a divisibility impossibility by contradiction."),
+                    ("deductive_proof", "pseudocode", 3, "Trace a short pseudocode loop testing divisibility or computing a partial sum."),
+                ],
+            },
+            "vectors": {
+                "METHODS": [
+                    ("vector_3d", "vector_algebra", 2, "Add, subtract, or scale 3D vectors in i, j, k component form."),
+                    ("vector_3d", "scalar_product_and_projection", 3, "Find the dot product of two 3D vectors or a scalar resolute."),
+                    ("vector_3d", "vector_product", 3, "Find the cross product of two 3D vectors."),
+                    ("vector_function", "vector_calculus", 3, "Differentiate a position vector r(t) to find velocity."),
+                ],
+                "SPECIALIST": [
+                    ("vector_3d", "vector_product", 4, "Find the cross product of two 3D vectors and state it in component form."),
+                    ("vector_3d", "lines_and_planes_3d", 4, "Find the Cartesian equation of a plane from a point and a normal vector."),
+                    ("vector_function", "vector_calculus", 4, "Differentiate or integrate a position vector r(t) to find exact speed or position."),
+                    ("vector_3d", "scalar_product_and_projection", 3, "Find the exact scalar resolute or orthogonal projection of one vector onto another."),
                 ],
             },
         }

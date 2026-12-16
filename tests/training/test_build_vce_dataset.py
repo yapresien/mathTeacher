@@ -92,4 +92,56 @@ def test_build_staged_datasets_dedups_and_separates_stages(tmp_path):
         .splitlines()
     ]
     assert len(s1) == 1
-    assert "<track>METHODS</track>" in s1[0]["messages"][1]["content"]
+    assert "Track: METHODS" in s1[0]["messages"][1]["content"]
+    assert "Topic: Integration" in s1[0]["messages"][1]["content"]
+
+
+def test_gate_candidate_rejects_control_chars_prose_latex_and_wrong_calculus():
+    # Control characters (e.g. form-feed where \frac was intended) are rejected
+    assert (
+        gate_candidate(
+            {
+                "topic": "logic_and_proof",
+                "question_text": "Prove by induction that the sum equals the formula.",
+                "question_latex": "\x0crac{n^2}{2}",
+                "exact_answer_latex": "2",
+            }
+        )
+        is None
+    )
+    # Prose-only latex (no = or LaTeX command) is rejected
+    assert (
+        gate_candidate(
+            {
+                "topic": "probability_and_statistics",
+                "question_text": "Find the probability that a netballer scores four times.",
+                "question_latex": "The probability of scoring a goal is 0.3",
+                "exact_answer_latex": "4",
+            }
+        )
+        is None
+    )
+    # Wrong derivative answer is rejected by SymPy solver verification
+    assert (
+        gate_candidate(
+            {
+                "topic": "differentiation",
+                "question_text": r"Differentiate \(y = x^2\).",
+                "question_latex": r"y = x^2",
+                "exact_answer_latex": r"3x",
+            }
+        )
+        is None
+    )
+    # Correct derivative answer is accepted
+    assert (
+        gate_candidate(
+            {
+                "topic": "differentiation",
+                "question_text": r"Differentiate \(y = x^2\).",
+                "question_latex": r"y = x^2",
+                "exact_answer_latex": r"2x",
+            }
+        )
+        is not None
+    )

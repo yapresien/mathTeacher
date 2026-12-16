@@ -39,6 +39,12 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
   function closeResultsPanel() {
     if (resultsPanel) resultsPanel.classList.remove("open");
     document.body.classList.remove("pane-open");
+    // Results render inside the left drawer on tablet/desktop. Closing them
+    // should reveal the sheet instead of leaving an empty pane open.
+    document.body.classList.add("mm-left-collapsed");
+    document.querySelectorAll("#mmVerticalRail .mm-rail-link").forEach(function (el) {
+      el.classList.remove("active");
+    });
   }
 
   if (closeResultsBtn) {
@@ -1164,4 +1170,88 @@ window.loadProblemOntoWhiteboard = function (item) {
     }
     return prevFetch.apply(this, arguments);
   };
+})();
+
+(function () {
+  if (document.getElementById("mmVerticalRail")) return;
+
+  const style = document.createElement("style");
+  style.id = "mmVerticalRailStyles";
+  style.textContent =
+    "#mmVerticalRail{position:fixed;left:0;top:52px;bottom:0;width:44px;z-index:1180;" +
+    "background:#f8fafc;border-right:1px solid #e2e8f0;display:flex;flex-direction:column;" +
+    "align-items:center;padding-top:10px;gap:6px;}" +
+    ".mm-rail-link{display:flex;align-items:center;justify-content:center;width:44px;min-height:84px;" +
+    "writing-mode:vertical-rl;transform:rotate(180deg);text-decoration:none;font-size:0.82rem;" +
+    "font-weight:500;color:#64748b;border-left:3px solid transparent;cursor:pointer;" +
+    "user-select:none;touch-action:manipulation;}" +
+    ".mm-rail-link:hover{color:#0f172a;}" +
+    ".mm-rail-link.active{color:#0f172a;font-weight:700;border-right:3px solid #0f172a;background:#ffffff;}" +
+    "#showWorkedSolutionBtn,#getNextHintBtn{background:none;border:none;padding:2px 6px;" +
+    "color:#0f766e;text-decoration:underline;text-underline-offset:3px;font-weight:600;}";
+  document.head.appendChild(style);
+
+  const rail = document.createElement("nav");
+  rail.id = "mmVerticalRail";
+  rail.setAttribute("aria-label", "Workspace views");
+
+  const links = [
+    { id: "problem", label: "Problem" },
+    { id: "results", label: "Results" },
+    { id: "hints", label: "Hints" },
+    { id: "solution", label: "Solution" },
+  ];
+
+  function setActiveRail(id) {
+    rail.querySelectorAll(".mm-rail-link").forEach(function (el) {
+      el.classList.toggle("active", el.getAttribute("data-view") === id);
+    });
+  }
+
+  links.forEach(function (item) {
+    const a = document.createElement("a");
+    a.href = "#" + item.id;
+    a.className = "mm-rail-link" + (item.id === "problem" ? " active" : "");
+    a.setAttribute("data-view", item.id);
+    a.textContent = item.label;
+    a.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      const qBox = document.getElementById("generatedQuestionBox");
+      if (item.id === "problem") {
+        document.body.classList.remove("pane-open", "hint-pane-open", "solution-pane-open");
+        if (qBox) qBox.classList.remove("hidden");
+        setActiveRail("problem");
+        return;
+      }
+      if (item.id === "results") {
+        document.body.classList.remove("hint-pane-open", "solution-pane-open");
+        document.body.classList.add("pane-open");
+        setActiveRail("results");
+        return;
+      }
+      if (item.id === "hints") {
+        const hintBtn = document.getElementById("getNextHintBtn");
+        if (hintBtn) hintBtn.click();
+        setActiveRail("hints");
+        return;
+      }
+      if (item.id === "solution") {
+        const solBtn = document.getElementById("showWorkedSolutionBtn");
+        if (solBtn) solBtn.click();
+        setActiveRail("solution");
+      }
+    });
+    rail.appendChild(a);
+  });
+
+  function mount() {
+    if (!document.getElementById("mmVerticalRail")) {
+      document.body.appendChild(rail);
+    }
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", mount);
+  } else {
+    mount();
+  }
 })();

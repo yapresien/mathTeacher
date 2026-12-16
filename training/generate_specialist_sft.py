@@ -229,8 +229,8 @@ def _build_spec_logic_and_proof_rows(rng: random.Random, n: int) -> List[Dict[st
             rows.append(
                 _spec_row(
                     "logic_and_proof",
-                    rf"For a direct divisibility proof with \(n = {coeff}k + {offset}\) (\(k \in \mathbb{{Z}}\)), express \(rac{{n^2 - {offset**2}}}{{{coeff}}}\) in terms of \(k\).",
-                    rf"rac{{({coeff}k + {offset})^2 - {offset**2}}}{{{coeff}}}",
+                    rf"For a direct divisibility proof with \(n = {coeff}k + {offset}\) (\(k \in \mathbb{{Z}}\)), express \(\frac{{n^2 - {offset**2}}}{{{coeff}}}\) in terms of \(k\).",
+                    rf"\frac{{({coeff}k + {offset})^2 - {offset**2}}}{{{coeff}}}",
                     sp.latex(factored),
                 )
             )
@@ -241,7 +241,7 @@ def _build_spec_logic_and_proof_rows(rng: random.Random, n: int) -> List[Dict[st
             rows.append(
                 _spec_row(
                     "logic_and_proof",
-                    rf"In a proof by mathematical induction for \(\sum_{{r=1}}^{{n}} {m}r = rac{{{m}n(n + 1)}}{{2}}\), evaluate the base case at \(n = {n0}\).",
+                    rf"In a proof by mathematical induction for \(\sum_{{r=1}}^{{n}} {m}r = \frac{{{m}n(n + 1)}}{{2}}\), evaluate the base case at \(n = {n0}\).",
                     rf"\sum_{{r=1}}^{{{n0}}} {m}r",
                     str(base_val),
                 )
@@ -254,8 +254,8 @@ def _build_spec_logic_and_proof_rows(rng: random.Random, n: int) -> List[Dict[st
             rows.append(
                 _spec_row(
                     "logic_and_proof",
-                    rf"Using the contrapositive with an odd integer \(n = 2k + {a}\) (\(k \in \mathbb{{Z}}\)), write \(rac{{n^2 + {b}}}{{2}}\) in terms of \(k\).",
-                    rf"rac{{(2k + {a})^2 + {b}}}{{2}}",
+                    rf"Using the contrapositive with an odd integer \(n = 2k + {a}\) (\(k \in \mathbb{{Z}}\)), write \(\frac{{n^2 + {b}}}{{2}}\) in terms of \(k\).",
+                    rf"\frac{{(2k + {a})^2 + {b}}}{{2}}",
                     sp.latex(half_expr),
                 )
             )
@@ -285,8 +285,8 @@ def _build_spec_vectors_rows(rng: random.Random, n: int) -> List[Dict[str, objec
             rows.append(
                 _spec_row(
                     "vectors",
-                    rf"Find the cross product \(\mathbf{{a}} 	imes \mathbf{{b}}\) for \(\mathbf{{a}} = ({a[0]}, {a[1]}, {a[2]})\) and \(\mathbf{{b}} = ({b[0]}, {b[1]}, {b[2]})\).",
-                    rf"({a[0]}, {a[1]}, {a[2]}) 	imes ({b[0]}, {b[1]}, {b[2]})",
+                    rf"Find the cross product \(\mathbf{{a}} \times \mathbf{{b}}\) for \(\mathbf{{a}} = ({a[0]}, {a[1]}, {a[2]})\) and \(\mathbf{{b}} = ({b[0]}, {b[1]}, {b[2]})\).",
+                    rf"({a[0]}, {a[1]}, {a[2]}) \times ({b[0]}, {b[1]}, {b[2]})",
                     rf"({cross_vec[0]}, {cross_vec[1]}, {cross_vec[2]})",
                 )
             )
@@ -296,7 +296,7 @@ def _build_spec_vectors_rows(rng: random.Random, n: int) -> List[Dict[str, objec
                 _spec_row(
                     "vectors",
                     rf"Find the exact scalar resolute of \(\mathbf{{a}} = ({a[0]}, {a[1]}, {a[2]})\) in the direction of \(\mathbf{{b}} = ({b[0]}, {b[1]}, {b[2]})\).",
-                    rf"rac{{\mathbf{{a}} \cdot \mathbf{{b}}}}{{|\mathbf{{b}}|}}",
+                    rf"\frac{{\mathbf{{a}} \cdot \mathbf{{b}}}}{{|\mathbf{{b}}|}}",
                     sp.latex(scalar_res),
                 )
             )

@@ -1,0 +1,622 @@
+:root {
+  --mm-top: 56px; /* topbar height on desktop */
+  --mm-rail: 56px;
+  --mm-pane: 360px;
+  --mm-offset: calc(var(--mm-rail) + min(var(--mm-pane), calc(100vw - var(--mm-rail))));
+}
+
+body.mm-left-collapsed {
+  --mm-offset: var(--mm-rail);
+}
+
+/* Remove duplicate action buttons from the top bar: they live in the side
+   rail now (Next / Submit / Reset / History / Options). */
+#genQuestionBtn,
+#submitBtn,
+#resetBtn,
+#historyBtn,
+.mm-topbar-dup {
+  display: none !important;
+}
+
+/* Left vertical navigation rail: workspace views on top, action controls
+   at the bottom. This replaces the old bottom action bar so the sheet keeps
+   the full workspace height. */
+#mmVerticalRail {
+  top: var(--mm-top) !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  width: var(--mm-rail) !important;
+  z-index: 1320 !important;
+  background: #f8fafc !important;
+  border-right: 1px solid #e2e8f0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 0 !important;
+  padding: 8px 0 !important;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  box-sizing: border-box;
+}
+
+#mmVerticalRail::-webkit-scrollbar {
+  display: none;
+}
+
+.mm-rail-group {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.mm-rail-spacer {
+  flex: 1 1 auto;
+  min-height: 12px;
+}
+
+.mm-rail-link {
+  width: 100% !important;
+  min-height: 76px !important;
+}
+
+.mm-rail-link.active {
+  color: #0f172a !important;
+  background: #ffffff !important;
+  border-right: 3px solid #16a34a !important;
+  border-left: none !important;
+}
+
+.mm-rail-action {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  min-height: 52px;
+  margin: 0;
+  padding: 6px 2px;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: #475569;
+  font-family: inherit;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-sizing: border-box;
+}
+
+.mm-rail-action .mm-rail-ico {
+  font-size: 1.02rem;
+  line-height: 1;
+}
+
+.mm-rail-action .mm-rail-lbl {
+  font-size: 0.64rem;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
+}
+
+.mm-rail-action:hover {
+  background: #eef2f7;
+  color: #0f172a;
+}
+
+.mm-rail-action:active {
+  background: #e2e8f0;
+}
+
+.mm-rail-action:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.mm-rail-action[data-action="submit"] {
+  background: #16a34a;
+  color: #ffffff;
+  min-height: 58px;
+}
+
+.mm-rail-action[data-action="submit"]:hover {
+  background: #15803d;
+  color: #ffffff;
+}
+
+.mm-rail-action[data-action="options"][aria-expanded="true"] {
+  background: #e0f2fe;
+  color: #0c4a6e;
+  border-left-color: #0284c7;
+}
+
+/* Desktop keeps the topbar scope selects, so the rail options button is
+   redundant there. */
+@media (min-width: 1101px) {
+  #mmVerticalRail .mm-rail-action[data-action="options"] {
+    display: none;
+  }
+}
+
+/* Unified docked left pane */
+#mmSplitLeftPane {
+  position: fixed;
+  top: var(--mm-top);
+  bottom: 0;
+  left: var(--mm-rail);
+  width: min(var(--mm-pane), calc(100vw - var(--mm-rail)));
+  z-index: 1300;
+  background: #ffffff;
+  border-right: 1px solid #e2e8f0;
+  overflow-y: auto;
+  padding: 16px 18px 28px;
+  box-sizing: border-box;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  transition: transform 0.2s ease;
+}
+
+body.mm-left-collapsed #mmSplitLeftPane {
+  transform: translateX(calc(-100% - var(--mm-rail)));
+}
+
+/* Hide legacy overlapping slide-overs and duplicate inline links */
+#rightPane,
+#hintPane,
+#solutionPane,
+.mm-sheet-tabs,
+.mm-inline-links {
+  display: none !important;
+}
+
+/* Keep Problem card docked cleanly inside the left pane */
+#mmSplitLeftPane #generatedQuestionBox {
+  position: static !important;
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  display: block !important;
+}
+
+/* The section is always display:block, but the empty question placeholder
+   must stay hidden until a question has actually been generated. */
+#mmSplitLeftPane #generatedQuestionBox.hidden {
+  display: none !important;
+}
+
+#mmSplitLeftPane .q-badges {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+#mmSplitLeftPane .q-text {
+  font-size: 0.98rem;
+  line-height: 1.6;
+  color: #1e293b;
+  margin-bottom: 12px;
+}
+
+#mmSplitLeftPane .q-math {
+  padding: 12px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  overflow-x: auto;
+}
+
+.mm-view-section {
+  display: none;
+}
+
+.mm-view-section.active {
+  display: block;
+}
+
+.mm-empty-state {
+  margin: 10px 0 0;
+  color: #64748b;
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
+.mm-pane-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.mm-pane-hdr h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.mm-collapse-link {
+  margin-left: auto;
+  width: auto !important;
+  flex: 0 0 auto !important;
+  background: none;
+  border: none;
+  color: #64748b;
+  font-size: 0.82rem;
+  min-height: 36px;
+  padding: 0 4px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Drawing toolbar: pinned to the right edge and flipped so the palette
+   opens to the left of its toggle instead of off-screen. */
+#sideToolbar {
+  left: auto !important;
+  right: 12px !important;
+  top: calc(var(--mm-top) + 14px) !important;
+  transform: none !important;
+  flex-direction: row-reverse !important;
+  align-items: flex-start !important;
+  z-index: 1310 !important;
+}
+
+#sideToolbar .rail-content {
+  transform-origin: right center;
+  width: 88px;
+  padding: 10px 8px;
+  gap: 6px;
+  border-radius: 16px;
+}
+
+#sideToolbar .rail-content .tool-btn,
+#sideToolbar .rail-content .size-btn {
+  width: 38px;
+  height: 38px;
+}
+
+#sideToolbar .rail-colors {
+  display: grid;
+  grid-template-columns: repeat(2, 26px);
+  justify-content: center;
+  gap: 6px;
+}
+
+#sideToolbar .rail-content .color-swatch {
+  width: 26px;
+  height: 26px;
+}
+
+#sideToolbar .rail-content .paper-select {
+  font-size: 0.62rem;
+  padding: 5px 2px;
+}
+
+#sideToolbar.collapsed .rail-content {
+  transform: scaleX(0.7) translateX(10px);
+}
+
+/* Always-visible quick pen/eraser toggle under the palette button. */
+#sideToolbar .rail-quick {
+  position: absolute;
+  right: 0;
+  top: 48px;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: #1b1b2a;
+  color: #fff;
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+  touch-action: manipulation;
+}
+
+#sideToolbar .rail-quick:hover {
+  background: #2a2a3c;
+}
+
+#sideToolbar .rail-quick.erasing {
+  background: #b91c1c;
+}
+
+@media (max-width: 1100px) {
+  #sideToolbar .rail-quick {
+    width: 44px;
+    height: 44px;
+    top: 50px;
+  }
+}
+
+/* Fill the entire right workspace with zero dark strip */
+#canvasWrap,
+.canvas-wrap,
+#boardWrap,
+.board-wrap,
+main {
+  margin-left: var(--mm-offset) !important;
+  margin-right: 0 !important;
+  width: calc(100vw - var(--mm-offset)) !important;
+  max-width: none !important;
+  padding-right: 0 !important;
+  padding-bottom: 0 !important;
+  transition: margin-left 0.2s ease, width 0.2s ease;
+  box-sizing: border-box;
+}
+
+#canvasWrap canvas,
+.canvas-wrap canvas,
+#boardWrap canvas,
+.board-wrap canvas,
+main canvas {
+  width: 100% !important;
+  max-width: none !important;
+}
+
+/* The writing surface sits beside the pane and fills the workspace height;
+   all action controls live in the side rail. */
+#sheetScroll {
+  margin-left: var(--mm-offset);
+  padding-left: 16px !important;
+  padding-bottom: 24px !important;
+  transition: margin-left 0.2s ease;
+}
+
+body.mm-left-collapsed #sheetScroll {
+  margin-left: var(--mm-rail);
+}
+
+/* Keep the sheet inside the available workspace instead of forcing a
+   900px-wide horizontal scroll on tablets. Pointer coordinates already
+   scale against the canvas rect, so CSS scaling is safe. */
+#sheetScroll .sheet {
+  width: min(100%, 900px);
+  max-width: 900px;
+}
+
+#sheetScroll .sheet canvas {
+  width: 100% !important;
+  height: auto !important;
+}
+
+.mm-hidden-topbar {
+  position: fixed !important;
+  top: -9999px !important;
+  left: -9999px !important;
+  width: 1px !important;
+  height: 1px !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Topic / track / mode / exam controls. The panel floats just right of the
+   rail so the sheet stays fully visible while it is open. */
+#mmScopeDrawer {
+  position: fixed;
+  left: calc(var(--mm-rail) + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: min(360px, calc(100vw - var(--mm-rail) - 20px));
+  max-height: min(70vh, 460px);
+  overflow-y: auto;
+  margin: 0;
+  padding: 12px 14px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 14px 40px rgba(15, 23, 42, 0.22);
+  z-index: 1450;
+  box-sizing: border-box;
+}
+
+#mmScopeDrawer[hidden] {
+  display: none !important;
+}
+
+.mm-scope-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.mm-scope-head h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.mm-scope-close {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.9rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+#mmScopeDrawer .mm-scope-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#mmScopeDrawer select {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 0.88rem;
+}
+
+/* Tablet layout: the left pane becomes an overlay drawer and the sheet fits
+   the remaining workspace width. The rail carries all action controls. */
+@media (max-width: 1100px) {
+  :root {
+    --mm-rail: 64px;
+    --mm-pane: min(380px, calc(100vw - var(--mm-rail)));
+  }
+
+  /* Scope selects live in the rail options panel on tablets. */
+  .topbar {
+    display: none !important;
+  }
+
+  #mmVerticalRail {
+    top: 0 !important;
+    bottom: 0 !important;
+    width: var(--mm-rail) !important;
+    padding: 10px 0 !important;
+  }
+
+  .mm-rail-link {
+    width: 100% !important;
+    min-height: 68px !important;
+  }
+
+  .mm-rail-action {
+    min-height: 56px;
+    padding: 7px 2px;
+  }
+
+  .mm-rail-action .mm-rail-lbl {
+    font-size: 0.66rem;
+  }
+
+  #mmSplitLeftPane {
+    top: 0;
+    bottom: 0;
+    left: var(--mm-rail);
+    width: min(var(--mm-pane), calc(100vw - var(--mm-rail)));
+    z-index: 1300;
+    box-shadow: 10px 0 28px rgba(15, 23, 42, 0.18);
+  }
+
+  #mmSplitLeftPane .mm-collapse-link {
+    min-height: 44px;
+  }
+
+  /* Overlay pane: keep the sheet full-width behind it. */
+  #sheetScroll,
+  body.left-pane-open #sheetScroll {
+    margin-left: var(--mm-rail) !important;
+    padding-left: 12px !important;
+    padding-bottom: 20px !important;
+  }
+
+  /* History drawer must sit above the split pane, not behind it. It also
+     starts to the right of the rail, so when closed it must translate the
+     extra rail width to leave the rail clickable. */
+  .left-pane {
+    top: 0;
+    bottom: 0;
+    left: var(--mm-rail);
+    width: min(400px, calc(100vw - var(--mm-rail)));
+    z-index: 1400;
+  }
+
+  body:not(.left-pane-open) .left-pane {
+    transform: translateX(calc(-100% - var(--mm-rail)));
+  }
+
+  /* The edge tab protrudes from the pane; keep it just right of the rail
+     when the drawer is closed instead of parking it on top of the rail. */
+  body:not(.left-pane-open) .left-pane-tab {
+    right: calc(-1 * (var(--mm-rail) + 34px));
+  }
+
+  body.left-pane-expanded .left-pane {
+    width: min(840px, calc(100vw - var(--mm-rail)));
+  }
+
+  .left-pane-tab {
+    top: 12px;
+    /* History is a rail action on tablets; the floating tab would overlap
+       the pane header. */
+    display: none;
+  }
+
+  #sideToolbar {
+    top: 12px !important;
+    right: 10px !important;
+  }
+
+  .action-toast {
+    top: 12px;
+    z-index: 1500;
+  }
+}
+
+/* Phones: a slightly narrower rail keeps more room for the sheet. */
+@media (max-width: 600px) {
+  :root {
+    --mm-rail: 58px;
+  }
+
+  .mm-rail-link {
+    min-height: 64px !important;
+  }
+
+  .mm-rail-action {
+    min-height: 54px;
+  }
+}
+
+/* Short landscape tablets: compress the rail so every control still fits
+   without scrolling. */
+@media (max-width: 1100px) and (max-height: 720px) {
+  .mm-rail-link {
+    min-height: 58px !important;
+  }
+
+  .mm-rail-action {
+    min-height: 46px;
+    padding: 4px 2px;
+  }
+
+  .mm-rail-action[data-action="submit"] {
+    min-height: 50px;
+  }
+
+  .mm-rail-action .mm-rail-lbl {
+    font-size: 0.62rem;
+  }
+}
+
+/* Keep canvas free of accidental browser scroll/zoom gestures */
+canvas {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}

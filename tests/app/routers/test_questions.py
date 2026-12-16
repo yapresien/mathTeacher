@@ -63,6 +63,46 @@ def test_generate_question_rejects_singular_evaluation_point(client):
     assert resp.json()["question_latex"] == "y = x^3 - 4x"
 
 
+def test_generate_question_vectors_topic_is_specialist_only(client):
+    # Vectors classify() always returns SPECIALIST; a METHODS request must be
+    # normalised instead of failing every attempt / KeyError on rotations.
+    mock_outputs = [
+        "<marks>3</marks>\n<text>Find the dot product of \\(\\mathbf{a} = (1, 2, 3)\\) and \\(\\mathbf{b} = (4, 5, 6)\\).</text>\n<latex>(1, 2, 3) \\cdot (4, 5, 6)</latex>\n<answer>32</answer>",
+    ]
+    with patch("app.routers.questions.run_text_prompt", new=AsyncMock(side_effect=mock_outputs)):
+        resp = client.post(
+            "/generate-question",
+            data={
+                "board": "VCE",
+                "topic": "vectors",
+                "track": "METHODS",
+                "exam_type": "short-answer",
+            },
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "cdot" in body["question_latex"]
+    assert body["exact_answer_latex"] == "32"
+
+
+def test_generate_question_logic_topic_does_not_crash(client):
+    mock_outputs = [
+        "<marks>3</marks>\n<text>Prove by mathematical induction that \\(1 + 2 + \\cdots + n = \\frac{n(n+1)}{2}\\) for \\(n \\ge 1\\).</text>\n<latex>\\sum_{r=1}^{n} r</latex>\n<answer>\\frac{n(n+1)}{2}</answer>",
+    ]
+    with patch("app.routers.questions.run_text_prompt", new=AsyncMock(side_effect=mock_outputs)):
+        resp = client.post(
+            "/generate-question",
+            data={
+                "board": "VCE",
+                "topic": "logic_and_proof",
+                "track": "SPECIALIST",
+                "exam_type": "short-answer",
+            },
+        )
+    assert resp.status_code == 200
+    assert "sum" in resp.json()["question_latex"]
+
+
 def test_question_action_regex_accepts_all_vce_topic_command_verbs():
     from app.routers.questions import QUESTION_ACTION_RE
 

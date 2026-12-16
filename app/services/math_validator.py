@@ -34,7 +34,12 @@ def parse_sympy(latex_str: str) -> Optional[sp.Basic]:
             return None
         if "=" in norm and not norm.startswith("="):
             parts = norm.split("=")
-            if len(parts) == 2 and any(lbl in parts[0] for lbl in ["y", "f", "dx", "dt"]):
+            # Strip only an exact function/derivative label ("y = ...", "f(x) = ...",
+            # "\frac{dy}{dx} = ..."). Previously any LHS containing the letter "y"
+            # was stripped, mangling implicit relations like "x^2 + xy + y^2 = 7"
+            # into just "7".
+            lhs_label = r"(?:y|f\(x\)|g\(x\)|h\(x\)|[a-zA-Z]'\(x\)|\\frac\{d[A-Za-z]\}\{d[A-Za-z]\})"
+            if len(parts) == 2 and re.fullmatch(lhs_label, parts[0].strip()):
                 norm = parts[1].strip()
         return latex2sympy(norm)
     except Exception:

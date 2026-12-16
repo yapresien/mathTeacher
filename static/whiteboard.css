@@ -524,8 +524,8 @@ body.left-pane-expanded .lp-detail {
 
 @media (max-width: 820px) {
   body.left-pane-expanded { --left-pane-w: 92vw; }
-  body.left-pane-expanded .lhp-body { flex-direction: column; }
-  body.left-pane-expanded .lhp-list { width: 100%; max-height: 190px; border-right: none; border-bottom: 1px solid rgba(30, 30, 47, 0.12); }
+  body.left-pane-expanded .lp-body { flex-direction: column; }
+  body.left-pane-expanded .lp-list { width: 100%; max-height: 190px; border-right: none; border-bottom: 1px solid rgba(30, 30, 47, 0.12); }
 }
 
 
