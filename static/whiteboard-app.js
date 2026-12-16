@@ -73,6 +73,73 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
       document.getElementById("genExamBadge").textContent = qData.exam_type;
       document.getElementById("genMarksBadge").textContent =
         qData.marks + (qData.marks === 1 ? " mark" : " marks");
+      window.__currentQuestion = qData;
+
+      const renderWorkedSteps = function (steps) {
+        const panel = document.getElementById("vcaaStepsPanel");
+        if (!panel) return;
+        panel.innerHTML = "";
+        if (!Array.isArray(steps) || steps.length === 0) return;
+        const heading = document.createElement("div");
+        heading.className = "section-title";
+        heading.style.marginTop = "8px";
+        heading.textContent = "VCAA Worked Steps (" + steps.length + ")";
+        panel.appendChild(heading);
+        const list = document.createElement("ol");
+        list.style.cssText = "margin:6px 0 0 18px;padding:0;";
+        steps.forEach(function (stepText) {
+          const li = document.createElement("li");
+          li.style.marginBottom = "4px";
+          li.textContent = stepText;
+          list.appendChild(li);
+        });
+        panel.appendChild(list);
+        if (typeof window.renderMathInElement === "function") {
+          window.renderMathInElement(panel, {
+            delimiters: [{ left: "\\(", right: "\\)", display: false }],
+          });
+        }
+      };
+
+      renderWorkedSteps([]);
+
+      let showSolBtn = document.getElementById("showWorkedSolutionBtn");
+      if (!showSolBtn) {
+        const qBox = document.getElementById("generatedQuestionBox");
+        if (qBox) {
+          showSolBtn = document.createElement("button");
+          showSolBtn.id = "showWorkedSolutionBtn";
+          showSolBtn.type = "button";
+          showSolBtn.textContent = "Show Worked Solution";
+          showSolBtn.style.cssText = "margin-top:8px;padding:4px 10px;font-size:0.82rem;cursor:pointer;";
+          showSolBtn.addEventListener("click", async function () {
+            const cur = window.__currentQuestion;
+            if (!cur) return;
+            showSolBtn.disabled = true;
+            showSolBtn.textContent = "Loading steps...";
+            try {
+              const sfd = new FormData();
+              sfd.append("topic", cur.topic || "");
+              sfd.append("exam_type", cur.exam_type || "Exam 1 (Tech-Free)");
+              sfd.append("question_text", cur.question_text || "");
+              sfd.append("question_latex", cur.question_latex || "");
+              sfd.append("exact_answer_latex", cur.exact_answer_latex || "");
+              const sres = await fetch("/vcaa-worked-solution", { method: "POST", body: sfd });
+              if (sres.ok) {
+                const sdata = await sres.json();
+                renderWorkedSteps(sdata.steps || []);
+                document.body.classList.add("pane-open");
+                const tab = document.querySelector("#rightPane .pane-tab");
+                if (tab) tab.textContent = "»";
+              }
+            } finally {
+              showSolBtn.disabled = false;
+              showSolBtn.textContent = "Show Worked Solution";
+            }
+          });
+          qBox.appendChild(showSolBtn);
+        }
+      }
       window.renderMixedText(
         document.getElementById("genQuestionText"),
         qData.question_text
@@ -484,4 +551,214 @@ window.loadProblemOntoWhiteboard = function (item) {
       document.getElementById('genQuestionBtn').click();
     }
   });
+})();
+
+(function () {
+  function ensureSolutionSlider() {
+    let pane = document.getElementById("solutionPane");
+    if (pane) return pane;
+
+    const style = document.createElement("style");
+    style.textContent =
+      "#solutionPane{position:fixed;top:0;right:0;height:100vh;width:min(430px,92vw);z-index:1200;" +
+      "transform:translateX(100%);transition:transform 0.22s ease;display:flex;flex-direction:column;" +
+      "background:#ffffff;border-left:1px solid #d6d3cb;box-shadow:-6px 0 24px rgba(15,23,42,0.12);}" +
+      "body.solution-pane-open #solutionPane{transform:translateX(0);}" +
+      "#solutionPaneBody{padding:18px 18px 28px;overflow-y:auto;flex:1;}";
+    document.head.appendChild(style);
+
+    pane = document.createElement("aside");
+    pane.id = "solutionPane";
+    pane.className = "right-pane";
+
+    const header = document.createElement("div");
+    header.style.cssText =
+      "display:flex;align-items:center;justify-content:space-between;padding:14px 18px;" +
+      "border-bottom:1px solid #e5e2da;gap:8px;";
+
+    const title = document.createElement("h2");
+    title.style.cssText = "margin:0;font-size:1.15rem;";
+    title.textContent = "Worked Solution";
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.textContent = "× Close";
+    closeBtn.style.cssText = "padding:4px 10px;font-size:0.8rem;cursor:pointer;";
+    closeBtn.addEventListener("click", function () {
+      document.body.classList.remove("solution-pane-open");
+    });
+
+    header.appendChild(title);
+    header.appendChild(closeBtn);
+
+    const body = document.createElement("div");
+    body.id = "solutionPaneBody";
+
+    pane.appendChild(header);
+    pane.appendChild(body);
+    document.body.appendChild(pane);
+    return pane;
+  }
+
+  function renderVcaaStepsInRightPane(steps, fallbackAnswer) {
+    ensureSolutionSlider();
+    const body = document.getElementById("solutionPaneBody");
+    if (!body) return;
+    body.innerHTML = "";
+
+    // Close the submission results drawer so the two workflows never overlap
+    document.body.classList.remove("pane-open");
+    const resultsTab = document.querySelector("#rightPane .pane-tab");
+    if (resultsTab) resultsTab.textContent = "«";
+
+    const banner = document.createElement("div");
+    banner.className = "status-banner ok";
+    const bannerTitle = document.createElement("strong");
+    bannerTitle.textContent = "VCAA Worked Solution";
+    const bannerSub = document.createElement("div");
+    bannerSub.style.cssText = "font-size:0.84rem;margin-top:3px;";
+    bannerSub.textContent = steps.length + " step(s) verified symbolically.";
+    banner.appendChild(bannerTitle);
+    banner.appendChild(bannerSub);
+    body.appendChild(banner);
+
+    const cur = window.__currentQuestion || {};
+    if (cur.topic) {
+      const topicBadge = document.createElement("div");
+      topicBadge.className = "q-badge";
+      topicBadge.style.cssText = "display:inline-block;margin-top:8px;";
+      topicBadge.textContent = String(cur.topic).replace(/_/g, " ").toUpperCase();
+      body.appendChild(topicBadge);
+    }
+
+    const stepsHeading = document.createElement("div");
+    stepsHeading.className = "section-title";
+    stepsHeading.textContent = "Worked Steps";
+    body.appendChild(stepsHeading);
+
+    const listWrap = document.createElement("div");
+    steps.forEach(function (rawStep, idx) {
+      const text = String(rawStep || "").trim();
+      const splitIdx = text.indexOf(" — ");
+      const label = splitIdx > 0 ? text.slice(0, splitIdx).trim() : "Method";
+      const stepBody = splitIdx > 0 ? text.slice(splitIdx + 3).trim() : text;
+
+      const row = document.createElement("div");
+      row.className = "step-row";
+
+      const top = document.createElement("div");
+      top.className = "step-top";
+
+      const numLabel = document.createElement("span");
+      numLabel.className = "step-num";
+      numLabel.textContent = "Step " + (idx + 1);
+
+      const badge = document.createElement("span");
+      badge.className = "badge badge-ok";
+      badge.textContent = "✓ " + label;
+
+      top.appendChild(numLabel);
+      top.appendChild(badge);
+
+      const bodyEl = document.createElement("div");
+      bodyEl.style.cssText = "margin-top:4px;font-size:0.86rem;line-height:1.45;";
+      bodyEl.textContent = stepBody;
+
+      row.appendChild(top);
+      row.appendChild(bodyEl);
+      listWrap.appendChild(row);
+    });
+    body.appendChild(listWrap);
+
+    if (fallbackAnswer) {
+      const ansHeading = document.createElement("div");
+      ansHeading.className = "section-title";
+      ansHeading.textContent = "Final Exact Answer";
+      body.appendChild(ansHeading);
+
+      const ansBox = document.createElement("div");
+      ansBox.style.marginTop = "6px";
+      if (typeof window.renderDualMath === "function") {
+        window.renderDualMath(ansBox, fallbackAnswer);
+      } else {
+        ansBox.textContent = "\\(" + fallbackAnswer + "\\)";
+      }
+      body.appendChild(ansBox);
+    }
+
+    if (typeof window.renderMathInElement === "function") {
+      window.renderMathInElement(body, {
+        delimiters: [
+          { left: "\\(", right: "\\)", display: false },
+          { left: "\\[", right: "\\]", display: true },
+        ],
+      });
+    }
+
+    document.body.classList.add("solution-pane-open");
+  }
+
+  function ensureWorkedSolutionButton() {
+    const qBox = document.getElementById("generatedQuestionBox");
+    if (!qBox || document.getElementById("showWorkedSolutionBtn")) return;
+    const btn = document.createElement("button");
+    btn.id = "showWorkedSolutionBtn";
+    btn.type = "button";
+    btn.textContent = "Show Worked Solution";
+    btn.style.cssText = "margin-top:8px;padding:4px 10px;font-size:0.82rem;cursor:pointer;";
+    btn.addEventListener("click", async function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const cur = window.__currentQuestion || {};
+      const topicEl = document.getElementById("topicSelect");
+      const examEl = document.getElementById("examTypeSelect");
+      const qTextEl = document.getElementById("genQuestionText");
+      const qMathEl = document.getElementById("genQuestionMath");
+      const qText = (cur.question_text || (qTextEl && qTextEl.textContent) || "").trim();
+      let qLatex = (cur.question_latex || (qMathEl && qMathEl.textContent) || "").trim();
+      if (!qLatex && qText) {
+        const inlineM = qText.match(/\\\((.+?)\\\)/);
+        qLatex = inlineM ? inlineM[1].trim() : qText;
+      }
+      if (!qText && !qLatex) {
+        renderVcaaStepsInRightPane(["Generate or load a question first."], "");
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = "Loading steps...";
+      try {
+        const sfd = new FormData();
+        sfd.append("topic", cur.topic || (topicEl && topicEl.value) || "differentiation");
+        sfd.append("exam_type", cur.exam_type || (examEl && examEl.value) || "Exam 1 (Tech-Free)");
+        sfd.append("question_text", qText);
+        sfd.append("question_latex", qLatex);
+        sfd.append("exact_answer_latex", cur.exact_answer_latex || "");
+        const sres = await fetch("/vcaa-worked-solution", { method: "POST", body: sfd });
+        const sdata = await sres.json().catch(function () { return {}; });
+        if (!sres.ok) {
+          const detail = Array.isArray(sdata.detail)
+            ? sdata.detail.map(function (d) { return (d && d.msg) || JSON.stringify(d); }).join("; ")
+            : (typeof sdata.detail === "string" ? sdata.detail : "HTTP " + sres.status);
+          renderVcaaStepsInRightPane([detail], "");
+          return;
+        }
+        const steps = Array.isArray(sdata.steps) && sdata.steps.length
+          ? sdata.steps
+          : ["No steps returned for this expression."];
+        renderVcaaStepsInRightPane(steps, sdata.exact_answer_latex || "");
+      } catch (err) {
+        renderVcaaStepsInRightPane(["Error: " + (err && err.message ? err.message : String(err))], "");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Show Worked Solution";
+      }
+    });
+    qBox.appendChild(btn);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", ensureWorkedSolutionButton);
+  } else {
+    ensureWorkedSolutionButton();
+  }
 })();

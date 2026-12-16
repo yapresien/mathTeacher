@@ -1,3 +1,4 @@
+from app.services.equation_verifier import build_differentiation_vcaa_steps, verify_equation_answer
 from collections import deque
 import random
 import re
@@ -14,6 +15,7 @@ from app.services.math_validator import parse_sympy, solve_reference_latex
 from app.utils.xml_parser import extract_tag
 from training.topics import get_topic_module
 from training.topics.assessment import build_assessment_prompt_block
+from app.services.equation_verifier import verify_equation_answer
 from training.topics.base import normalize_vce_log_notation
 
 router = APIRouter(tags=["Questions"])
@@ -25,7 +27,7 @@ MULTI_PART_RE = re.compile(
 )
 
 QUESTION_ACTION_RE = re.compile(
-    r"\b(?:find|show|prove|differentiate|determine|calculate|evaluate|state|verify|obtain|deduce|hence|express)\b|\?",
+    r"\b(?:solve|express|resolve|convert|construct|prove|find|show|prove|differentiate|determine|calculate|evaluate|state|verify|obtain|deduce|hence|express)\b|\?",
     flags=re.IGNORECASE,
 )
 
@@ -270,7 +272,7 @@ async def generate_practice_question(
                 system_prompt=system_prompt,
                 user_text=user_prompt,
                 temperature=0.62 + (0.08 * attempt),
-                max_tokens=900,
+                max_tokens=260,
             )
 
             marks_raw = extract_tag(raw_output, "marks", str(target_marks))
@@ -348,6 +350,14 @@ async def generate_practice_question(
             if cls.track != requested_track:
                 continue
             marks = cls.marks
+            if re.search(r"\bsolve\b", question_text, flags=re.IGNORECASE):
+                eq_check = verify_equation_answer(
+                    equation_latex=question_latex,
+                    model_answer_latex=exact_answer_latex,
+                    topic_slug=topic_mod.TOPIC_SLUG,
+                )
+                if eq_check is not None:
+                    exact_answer_latex = eq_check.verified_answer_latex
 
             if is_diff_topic:
                 show_m = re.search(
@@ -403,6 +413,7 @@ async def generate_practice_question(
             if sympy_ans:
                 exact_answer_latex = sympy_ans
 
+        vcaa_steps = locals().get("vcaa_steps") or []
         _RECENT_PROBLEMS.append(_norm_math(question_latex))
         return GeneratedQuestion(
             board=board_id,
@@ -413,7 +424,70 @@ async def generate_practice_question(
             question_latex=question_latex,
             exact_answer_latex=exact_answer_latex,
             diagram_path="",
+            vcaa_steps=vcaa_steps,
         )
     except Exception as exc:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(exc))
+
+@router.post("/vcaa-worked-solution")
+async def generate_worked_solution(
+    topic: str = Form("differentiation"),
+    exam_type: str = Form("Exam 1 (Tech-Free)"),
+    question_text: str = Form(""),
+    question_latex: str = Form(""),
+    exact_answer_latex: str = Form(""),
+) -> dict:
+    """Workflow 2: Return VCAA step-by-step worked solution for the right-hand pane."""
+    slug = get_topic_module(topic).TOPIC_SLUG
+    sympy_steps: list[str] = []
+    verified_ans = (exact_answer_latex or "").strip()
+
+    eq_check = verify_equation_answer(
+        equation_latex=question_latex,
+        model_answer_latex=verified_ans,
+        topic_slug=slug,
+    )
+    if eq_check is not None:
+        sympy_steps = list(eq_check.vcaa_steps)
+        verified_ans = eq_check.verified_answer_latex
+    elif slug == "differentiation":
+        diff_check = build_differentiation_vcaa_steps(
+            curve_latex=question_latex,
+            topic_slug=slug,
+        )
+        if diff_check is not None:
+            sympy_steps = list(diff_check.vcaa_steps)
+            verified_ans = diff_check.verified_answer_latex
+
+    if sympy_steps:
+        return {
+            "topic": slug,
+            "exact_answer_latex": verified_ans,
+            "steps": sympy_steps,
+            "source": "sympy_vcaa",
+        }
+
+    sys_prompt = (
+        "You are a Grade 12 VCE Mathematics teacher writing concise VCAA marking steps.\n"
+        f"{build_assessment_prompt_block(slug, exam_type)}\n"
+        "Output 3 to 5 numbered lines only (Setup, Method, Simplification, Answer). "
+        "Wrap inline math in \\( ... \\)."
+    )
+    user_prompt = (
+        f"Question: {question_text}\n"
+        f"Expression: {question_latex}\n"
+        f"Exact answer: {verified_ans}"
+    )
+    raw = await run_text_prompt(sys_prompt, user_prompt, temperature=0.1, max_tokens=320)
+    lines = [
+        re.sub(r"^\s*\d+[.)]\s*", "", line).strip()
+        for line in (raw or "").splitlines()
+        if line.strip()
+    ]
+    return {
+        "topic": slug,
+        "exact_answer_latex": verified_ans,
+        "steps": lines,
+        "source": "model_vcaa",
+    }

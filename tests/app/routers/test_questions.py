@@ -61,3 +61,20 @@ def test_generate_question_rejects_singular_evaluation_point(client):
         )
     assert resp.status_code == 200
     assert resp.json()["question_latex"] == "y = x^3 - 4x"
+
+
+def test_question_action_regex_accepts_all_vce_topic_command_verbs():
+    from app.routers.questions import QUESTION_ACTION_RE
+
+    stems = [
+        r"Find the maximal domain of \(f(x) = \sqrt{4 - x}\).",
+        r"Resolve \(\frac{3x + 1}{(x - 1)(x + 2)}\) into partial fractions.",
+        r"Solve \(\log_e(5x - 4) = 3\) for \(x\).",
+        r"Express \(2\cos(x) + 2\sin(x)\) in harmonic form.",
+        r"Differentiate \(y = x^2 \sin(3x)\) with respect to \(x\).",
+        r"Evaluate \(\int_0^2 e^{3x}\,dx\).",
+        r"Construct a 95% confidence interval for \(\mu\).",
+        r"Prove that if \(n^2\) is divisible by 3 then \(n\) is divisible by 3.",
+    ]
+    for stem in stems:
+        assert QUESTION_ACTION_RE.search(stem), f"QUESTION_ACTION_RE rejected: {stem}"

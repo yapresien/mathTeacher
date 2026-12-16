@@ -50,22 +50,42 @@ async def run_text_prompt(
     system_prompt: str,
     user_text: str,
     temperature: float = 0.1,
-    max_tokens: int = 1000,
+    max_tokens: int = 260,
     think: bool = False,
 ) -> str:
-    """Send a text-only prompt to the configured reasoning model (fast XML by default)."""
-    response = await client.chat.completions.create(
-        model=REASONING_MODEL,
-        temperature=temperature,
-        max_tokens=max_tokens,
-        extra_body={
-            "keep_alive": KEEP_ALIVE_DURATION,
+    """Send a text-only prompt via Ollama native /api/chat so think=False applies."""
+    import asyncio
+    import json
+    import urllib.request
+
+    native_url = re.sub(r"/v1/?$", "", OLLAMA_BASE_URL.rstrip("/")) + "/api/chat"
+    payload = json.dumps(
+        {
+            "model": REASONING_MODEL,
+            "stream": False,
             "think": think,
-            "options": {"repeat_penalty": 1.15},
-        },
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_text},
-        ],
-    )
-    return _strip_thinking(response.choices[0].message.content or "")
+            "keep_alive": KEEP_ALIVE_DURATION,
+            "options": {
+                "temperature": temperature,
+                "num_predict": max_tokens,
+                "repeat_penalty": 1.15,
+            },
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_text},
+            ],
+        }
+    ).encode("utf-8")
+
+    def _post() -> str:
+        req = urllib.request.Request(
+            native_url,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return (data.get("message") or {}).get("content", "")
+
+    raw = await asyncio.to_thread(_post)
+    return _strip_thinking(raw)

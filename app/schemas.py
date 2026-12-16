@@ -27,3 +27,4 @@ class GeneratedQuestion(BaseModel):
     question_latex: str
     exact_answer_latex: str
     diagram_path: str = ""
+    vcaa_steps: list[str] = []
