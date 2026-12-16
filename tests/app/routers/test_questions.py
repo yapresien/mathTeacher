@@ -78,3 +78,26 @@ def test_question_action_regex_accepts_all_vce_topic_command_verbs():
     ]
     for stem in stems:
         assert QUESTION_ACTION_RE.search(stem), f"QUESTION_ACTION_RE rejected: {stem}"
+
+
+def test_vcaa_worked_solution_hints_only_omits_final_answer():
+    from fastapi.testclient import TestClient
+    import main
+
+    client = TestClient(main.app)
+    resp = client.post(
+        "/vcaa-worked-solution",
+        data={
+            "topic": "differentiation",
+            "exam_type": "Exam 1 (Tech-Free)",
+            "question_text": "Differentiate y = x^2 log_e(5x) with respect to x.",
+            "question_latex": r"y = x^2 \log_e(5x)",
+            "exact_answer_latex": "",
+            "hints_only": "true",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["exact_answer_latex"] == ""
+    assert len(body["steps"]) >= 2
+    assert not any(step.startswith("Answer —") for step in body["steps"])

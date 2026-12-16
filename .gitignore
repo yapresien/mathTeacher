@@ -23,3 +23,6 @@ __pycache__/
 .pytest_cache/
 data/history.db
 static/submissions/
+data/
+models/
+*.pdf

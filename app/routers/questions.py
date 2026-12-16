@@ -430,6 +430,19 @@ async def generate_practice_question(
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(exc))
 
+
+def filter_hint_steps(steps: list[str]) -> list[str]:
+    """Keep intermediate method steps only and omit the final Answer line."""
+    non_final = [
+        step
+        for step in steps
+        if not str(step).strip().lower().startswith("answer —")
+        and not str(step).strip().lower().startswith("answer:")
+    ]
+    if len(non_final) < len(steps):
+        return non_final
+    return steps[:-1] if len(steps) > 1 else steps
+
 @router.post("/vcaa-worked-solution")
 async def generate_worked_solution(
     topic: str = Form("differentiation"),
@@ -437,6 +450,7 @@ async def generate_worked_solution(
     question_text: str = Form(""),
     question_latex: str = Form(""),
     exact_answer_latex: str = Form(""),
+    hints_only: bool = Form(False),
 ) -> dict:
     """Workflow 2: Return VCAA step-by-step worked solution for the right-hand pane."""
     slug = get_topic_module(topic).TOPIC_SLUG
@@ -461,10 +475,11 @@ async def generate_worked_solution(
             verified_ans = diff_check.verified_answer_latex
 
     if sympy_steps:
+        out_steps = filter_hint_steps(sympy_steps) if hints_only else sympy_steps
         return {
             "topic": slug,
-            "exact_answer_latex": verified_ans,
-            "steps": sympy_steps,
+            "exact_answer_latex": "" if hints_only else verified_ans,
+            "steps": out_steps,
             "source": "sympy_vcaa",
         }
 
@@ -485,9 +500,10 @@ async def generate_worked_solution(
         for line in (raw or "").splitlines()
         if line.strip()
     ]
+    out_lines = filter_hint_steps(lines) if hints_only else lines
     return {
         "topic": slug,
-        "exact_answer_latex": verified_ans,
-        "steps": lines,
+        "exact_answer_latex": "" if hints_only else verified_ans,
+        "steps": out_lines,
         "source": "model_vcaa",
     }

@@ -205,7 +205,7 @@ def _describe_differentiation_rule(expr: sp.Expr, var: sp.Symbol) -> Tuple[str, 
                 f"\\(v = {_fmt_vce_latex(sp.latex(v_f))}\\), then compute \\(u'v + uv'\\).",
             )
     if any(
-        isinstance(atom, sp.AppliedUndef)
+        isinstance(atom, sp.core.function.AppliedUndef)
         or (len(getattr(atom, "args", ())) == 1 and atom.args[0] != var and atom.args[0].has(var))
         for atom in expr.atoms(sp.Function, sp.exp, sp.log)
     ):

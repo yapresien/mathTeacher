@@ -762,3 +762,404 @@ window.loadProblemOntoWhiteboard = function (item) {
     ensureWorkedSolutionButton();
   }
 })();
+
+(function () {
+  const hintState = {
+    questionKey: "",
+    steps: [],
+    revealed: 0,
+  };
+
+  function ensureHintSlider() {
+    let pane = document.getElementById("hintPane");
+    if (pane) return pane;
+
+    const style = document.createElement("style");
+    style.textContent =
+      "#hintPane{position:fixed;top:0;right:0;height:100vh;width:min(430px,92vw);z-index:1210;" +
+      "transform:translateX(100%);transition:transform 0.22s ease;display:flex;flex-direction:column;" +
+      "background:#ffffff;border-left:1px solid #d6d3cb;box-shadow:-6px 0 24px rgba(15,23,42,0.12);}" +
+      "body.hint-pane-open #hintPane{transform:translateX(0);}" +
+      "#hintPaneBody{padding:18px 18px 28px;overflow-y:auto;flex:1;}";
+    document.head.appendChild(style);
+
+    pane = document.createElement("aside");
+    pane.id = "hintPane";
+    pane.className = "right-pane";
+
+    const header = document.createElement("div");
+    header.style.cssText =
+      "display:flex;align-items:center;justify-content:space-between;padding:14px 18px;" +
+      "border-bottom:1px solid #e5e2da;gap:8px;";
+
+    const title = document.createElement("h2");
+    title.style.cssText = "margin:0;font-size:1.15rem;";
+    title.textContent = "Step Hints";
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.textContent = "× Close";
+    closeBtn.style.cssText = "padding:4px 10px;font-size:0.8rem;cursor:pointer;";
+    closeBtn.addEventListener("click", function () {
+      document.body.classList.remove("hint-pane-open");
+    });
+
+    header.appendChild(title);
+    header.appendChild(closeBtn);
+
+    const body = document.createElement("div");
+    body.id = "hintPaneBody";
+
+    pane.appendChild(header);
+    pane.appendChild(body);
+    document.body.appendChild(pane);
+    return pane;
+  }
+
+  function renderHintDrawer() {
+    ensureHintSlider();
+    const body = document.getElementById("hintPaneBody");
+    if (!body) return;
+    body.innerHTML = "";
+
+    document.body.classList.remove("pane-open", "solution-pane-open");
+    const resultsTab = document.querySelector("#rightPane .pane-tab");
+    if (resultsTab) resultsTab.textContent = "«";
+
+    const total = hintState.steps.length;
+    const shown = Math.min(hintState.revealed, total);
+
+    const banner = document.createElement("div");
+    banner.className = "status-banner ok";
+    const bannerTitle = document.createElement("strong");
+    bannerTitle.textContent = "Progressive Hints (" + shown + " of " + total + ")";
+    const bannerSub = document.createElement("div");
+    bannerSub.style.cssText = "font-size:0.84rem;margin-top:3px;";
+    bannerSub.textContent = "Final answer stays hidden so you can finish the last step.";
+    banner.appendChild(bannerTitle);
+    banner.appendChild(bannerSub);
+    body.appendChild(banner);
+
+    const listWrap = document.createElement("div");
+    hintState.steps.slice(0, shown).forEach(function (rawStep, idx) {
+      const text = String(rawStep || "").trim();
+      const splitIdx = text.indexOf(" — ");
+      const label = splitIdx > 0 ? text.slice(0, splitIdx).trim() : "Hint";
+      const stepBody = splitIdx > 0 ? text.slice(splitIdx + 3).trim() : text;
+
+      const row = document.createElement("div");
+      row.className = "step-row";
+
+      const top = document.createElement("div");
+      top.className = "step-top";
+
+      const numLabel = document.createElement("span");
+      numLabel.className = "step-num";
+      numLabel.textContent = "Hint " + (idx + 1);
+
+      const badge = document.createElement("span");
+      badge.className = "badge badge-ok";
+      badge.textContent = label;
+
+      top.appendChild(numLabel);
+      top.appendChild(badge);
+
+      const bodyEl = document.createElement("div");
+      bodyEl.style.cssText = "margin-top:4px;font-size:0.86rem;line-height:1.45;";
+      bodyEl.textContent = stepBody;
+
+      row.appendChild(top);
+      row.appendChild(bodyEl);
+      listWrap.appendChild(row);
+    });
+    body.appendChild(listWrap);
+
+    if (shown < total) {
+      const nextBtn = document.createElement("button");
+      nextBtn.type = "button";
+      nextBtn.textContent = "Reveal Hint " + (shown + 1) + " of " + total;
+      nextBtn.style.cssText = "margin-top:12px;padding:6px 12px;font-size:0.84rem;cursor:pointer;";
+      nextBtn.addEventListener("click", function () {
+        hintState.revealed += 1;
+        renderHintDrawer();
+      });
+      body.appendChild(nextBtn);
+    } else if (total > 0) {
+      const doneNote = document.createElement("div");
+      doneNote.style.cssText = "margin-top:12px;font-size:0.84rem;opacity:0.8;";
+      doneNote.textContent = "All intermediate hints shown. Complete the final line on the grid and click Submit Work.";
+      body.appendChild(doneNote);
+    }
+
+    if (typeof window.renderMathInElement === "function") {
+      window.renderMathInElement(body, {
+        delimiters: [
+          { left: "\\(", right: "\\)", display: false },
+          { left: "\\[", right: "\\]", display: true },
+        ],
+      });
+    }
+
+    document.body.classList.add("hint-pane-open");
+  }
+
+  function ensureHintButton() {
+    const qBox = document.getElementById("generatedQuestionBox");
+    if (!qBox || document.getElementById("getNextHintBtn")) return;
+
+    const btn = document.createElement("button");
+    btn.id = "getNextHintBtn";
+    btn.type = "button";
+    btn.textContent = "Get Next Hint";
+    btn.style.cssText = "margin-top:8px;margin-left:8px;padding:4px 10px;font-size:0.82rem;cursor:pointer;";
+    btn.addEventListener("click", async function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+
+      const cur = window.__currentQuestion || {};
+      const topicEl = document.getElementById("topicSelect");
+      const examEl = document.getElementById("examTypeSelect");
+      const qTextEl = document.getElementById("genQuestionText");
+      const qMathEl = document.getElementById("genQuestionMath");
+      const qText = (cur.question_text || (qTextEl && qTextEl.textContent) || "").trim();
+      let qLatex = (cur.question_latex || (qMathEl && qMathEl.textContent) || "").trim();
+      if (!qLatex && qText) {
+        const inlineM = qText.match(/\\\((.+?)\\\)/);
+        qLatex = inlineM ? inlineM[1].trim() : qText;
+      }
+      if (!qText && !qLatex) return;
+
+      const key = qText + "||" + qLatex;
+      if (hintState.questionKey === key && hintState.steps.length > 0) {
+        if (hintState.revealed < hintState.steps.length) {
+          hintState.revealed += 1;
+        }
+        renderHintDrawer();
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = "Loading hint...";
+      try {
+        const sfd = new FormData();
+        sfd.append("topic", cur.topic || (topicEl && topicEl.value) || "differentiation");
+        sfd.append("exam_type", cur.exam_type || (examEl && examEl.value) || "Exam 1 (Tech-Free)");
+        sfd.append("question_text", qText);
+        sfd.append("question_latex", qLatex);
+        sfd.append("exact_answer_latex", cur.exact_answer_latex || "");
+        sfd.append("hints_only", "true");
+        const res = await fetch("/vcaa-worked-solution", { method: "POST", body: sfd });
+        const data = await res.json().catch(function () { return {}; });
+        const rawSteps = Array.isArray(data.steps) ? data.steps : [];
+        const safeSteps = rawSteps.filter(function (s) {
+          const low = String(s || "").trim().toLowerCase();
+          return !low.startsWith("answer —") && !low.startsWith("answer:");
+        });
+        hintState.questionKey = key;
+        hintState.steps = safeSteps.length ? safeSteps : rawSteps.slice(0, Math.max(0, rawSteps.length - 1));
+        hintState.revealed = hintState.steps.length > 0 ? 1 : 0;
+        renderHintDrawer();
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Get Next Hint";
+      }
+    });
+    qBox.appendChild(btn);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", ensureHintButton);
+  } else {
+    ensureHintButton();
+  }
+})();
+
+(function () {
+  const MODE_CLASSES = ["pane-open", "hint-pane-open", "solution-pane-open"];
+  let syncing = false;
+
+  function injectTabletSheetStyles() {
+    if (document.getElementById("tabletSheetStyles")) return;
+    const style = document.createElement("style");
+    style.id = "tabletSheetStyles";
+    style.textContent =
+      "#rightPane,#hintPane,#solutionPane{" +
+      "height:100dvh;max-height:100dvh;width:min(420px,88vw);z-index:1200;" +
+      "overscroll-behavior:contain;-webkit-overflow-scrolling:touch;}" +
+      "body:not(.pane-open) #rightPane{pointer-events:auto;}" +
+      "body:not(.hint-pane-open) #hintPane{pointer-events:none;visibility:hidden;}" +
+      "body.hint-pane-open #hintPane{pointer-events:auto;visibility:visible;}" +
+      "body:not(.solution-pane-open) #solutionPane{pointer-events:none;visibility:hidden;}" +
+      "body.solution-pane-open #solutionPane{pointer-events:auto;visibility:visible;}" +
+      ".mm-sheet-tabs{display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid #e5e2da;" +
+      "background:#faf8f3;position:sticky;top:0;z-index:5;align-items:center;}" +
+      ".mm-sheet-tab{flex:1;min-height:44px;border:1px solid #d6d3cb;border-radius:10px;" +
+      "background:#ffffff;color:#334155;font-size:0.84rem;font-weight:600;cursor:pointer;" +
+      "touch-action:manipulation;}" +
+      ".mm-sheet-tab.active{background:#1e293b;color:#ffffff;border-color:#1e293b;}" +
+      ".mm-sheet-close{min-width:44px;min-height:44px;border:1px solid #d6d3cb;border-radius:10px;" +
+      "background:#ffffff;color:#1e293b;font-size:1.1rem;cursor:pointer;touch-action:manipulation;}";
+    document.head.appendChild(style);
+  }
+
+  function closeAllModes() {
+    syncing = true;
+    MODE_CLASSES.forEach(function (cls) {
+      document.body.classList.remove(cls);
+    });
+    const tab = document.querySelector("#rightPane .pane-tab");
+    if (tab) tab.textContent = "«";
+    syncing = false;
+  }
+
+  function setActiveMode(targetClass) {
+    syncing = true;
+    MODE_CLASSES.forEach(function (cls) {
+      document.body.classList.toggle(cls, cls === targetClass);
+    });
+    const tab = document.querySelector("#rightPane .pane-tab");
+    if (tab) tab.textContent = targetClass === "pane-open" ? "»" : "«";
+    syncing = false;
+    updateTabHighlights(targetClass);
+  }
+
+  function triggerMode(targetClass) {
+    if (targetClass === "hint-pane-open") {
+      if (document.getElementById("hintPane")) {
+        setActiveMode("hint-pane-open");
+      } else {
+        const hintBtn = document.getElementById("getNextHintBtn");
+        if (hintBtn) hintBtn.click();
+      }
+      return;
+    }
+    if (targetClass === "solution-pane-open") {
+      if (document.getElementById("solutionPane")) {
+        setActiveMode("solution-pane-open");
+      } else {
+        const solBtn = document.getElementById("showWorkedSolutionBtn");
+        if (solBtn) solBtn.click();
+      }
+      return;
+    }
+    setActiveMode("pane-open");
+  }
+
+  function updateTabHighlights(activeClass) {
+    document.querySelectorAll(".mm-sheet-tab").forEach(function (btn) {
+      btn.classList.toggle("active", btn.getAttribute("data-mode") === activeClass);
+    });
+  }
+
+  function mountTabBar(paneEl) {
+    if (!paneEl || paneEl.querySelector(".mm-sheet-tabs")) return;
+    const bar = document.createElement("div");
+    bar.className = "mm-sheet-tabs";
+    const items = [
+      ["pane-open", "Results"],
+      ["hint-pane-open", "Hints"],
+      ["solution-pane-open", "Solution"],
+    ];
+    items.forEach(function (pair) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "mm-sheet-tab";
+      b.setAttribute("data-mode", pair[0]);
+      b.textContent = pair[1];
+      b.addEventListener("click", function () {
+        triggerMode(pair[0]);
+      });
+      bar.appendChild(b);
+    });
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "mm-sheet-close";
+    closeBtn.title = "Close drawer";
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", closeAllModes);
+    bar.appendChild(closeBtn);
+    paneEl.insertBefore(bar, paneEl.firstChild);
+  }
+
+  function syncPanes() {
+    mountTabBar(document.getElementById("rightPane"));
+    mountTabBar(document.getElementById("hintPane"));
+    mountTabBar(document.getElementById("solutionPane"));
+    const openModes = MODE_CLASSES.filter(function (c) {
+      return document.body.classList.contains(c);
+    });
+    if (openModes.length > 1 && !syncing) {
+      setActiveMode(openModes[openModes.length - 1]);
+    } else {
+      updateTabHighlights(openModes[0] || "");
+    }
+  }
+
+  function init() {
+    injectTabletSheetStyles();
+    syncPanes();
+    const classObs = new MutationObserver(syncPanes);
+    classObs.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    const domObs = new MutationObserver(syncPanes);
+    domObs.observe(document.body, { childList: true });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") closeAllModes();
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();
+
+(function () {
+  function resetAllPanesForNextQuestion() {
+    document.body.classList.remove("pane-open", "hint-pane-open", "solution-pane-open");
+    const resultsTab = document.querySelector("#rightPane .pane-tab");
+    if (resultsTab) resultsTab.textContent = "«";
+
+    const clearIds = [
+      "stepsList",
+      "finalRefContainer",
+      "vcaaStepsPanel",
+      "problemContainer",
+      "hintText",
+      "hintPaneBody",
+      "solutionPaneBody",
+    ];
+    clearIds.forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = "";
+    });
+
+    const typeBadge = document.getElementById("problemTypeBadge");
+    if (typeBadge) typeBadge.textContent = "—";
+    const errCard = document.getElementById("errorCard");
+    if (errCard) errCard.classList.add("hidden");
+    const bar = document.getElementById("progressBar");
+    if (bar) bar.style.width = "0%";
+    const timer = document.getElementById("elapsedTimer");
+    if (timer) timer.textContent = "0.0s";
+    const banner = document.getElementById("statusBanner");
+    if (banner) banner.className = "status-banner";
+    const title = document.getElementById("statusTitle");
+    if (title) title.textContent = "Ready";
+    const feedback = document.getElementById("statusFeedback");
+    if (feedback) feedback.textContent = "Submit your work, grab a hint, or view the worked solution.";
+
+    window.__currentQuestion = null;
+  }
+
+  window.resetAllPanesForNextQuestion = resetAllPanesForNextQuestion;
+
+  const prevFetch = window.fetch;
+  window.fetch = function (input) {
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    if (url.includes("/generate-question")) {
+      resetAllPanesForNextQuestion();
+    }
+    return prevFetch.apply(this, arguments);
+  };
+})();
