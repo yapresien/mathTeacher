@@ -40,3 +40,29 @@ def test_verifies_bounded_trig_equation_over_radian_interval():
     assert len(roots) == 8
     assert roots[0] == r"\frac{7 \pi}{24}"
     assert len(res.vcaa_steps) >= 3
+
+
+def test_build_differentiation_vcaa_steps_chain_product_and_quotient():
+    from app.services.equation_verifier import build_differentiation_vcaa_steps
+    from app.services.math_validator import parse_sympy
+
+    x = sp.Symbol("x")
+    cases = [
+        (r"y = \sin(3x^2)", "Chain Rule", 6 * x * sp.cos(3 * x**2)),
+        (r"y = x^2 \log_e(5x)", "Product Rule", 2 * x * sp.log(5 * x) + x),
+        (
+            r"y = \frac{\sin(2x)}{4x + 1}",
+            "Quotient Rule",
+            (2 * sp.cos(2 * x) * (4 * x + 1) - 4 * sp.sin(2 * x)) / (4 * x + 1) ** 2,
+        ),
+    ]
+    for curve, expected_badge, expected_expr in cases:
+        res = build_differentiation_vcaa_steps(curve_latex=curve, topic_slug="differentiation")
+        assert res is not None
+        assert any(step.startswith(f"{expected_badge} —") for step in res.vcaa_steps)
+        assert res.vcaa_steps[-1].startswith("Answer —")
+        parsed = parse_sympy(
+            res.verified_answer_latex.replace(r"\log_{e}", r"\ln").replace(r"\log_e", r"\ln")
+        )
+        assert parsed is not None
+        assert sp.simplify(parsed - expected_expr) == 0
