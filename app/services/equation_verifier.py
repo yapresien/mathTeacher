@@ -312,3 +312,135 @@ def build_differentiation_vcaa_steps(
         vcaa_steps=tuple(steps),
         domain_filtered_count=0,
     )
+
+
+def _parse_integral_latex(
+    integral_latex: str,
+) -> Optional[Tuple[str, str, Optional[str], Optional[str]]]:
+    """Extract (integrand, var_name, lower_bound, upper_bound) from \int ... dx."""
+    cleaned = (integral_latex or "").strip().rstrip(".,;")
+    m = re.search(r"\\int(?:\s*_(\{[^{}]*\}|[^\s^\\]+)\s*\^(\{[^{}]*\}|[^\s\\]+))?\s*(.+)", cleaned)
+    if not m:
+        return None
+    lo_raw, hi_raw, rest = m.group(1), m.group(2), m.group(3).strip()
+    var_m = re.search(r"(?:\\[,;!\s]+|\s)*d\s*([a-zA-Z])\s*$", rest)
+    if not var_m:
+        return None
+    var_name = var_m.group(1)
+    body = rest[: var_m.start()].strip()
+    if not body:
+        return None
+    strip_braces = lambda s: s[1:-1].strip() if s and s.startswith("{") and s.endswith("}") else s
+    return body, var_name, strip_braces(lo_raw), strip_braces(hi_raw)
+
+
+def build_integration_vcaa_steps(
+    integral_latex: str,
+    topic_slug: str = "integration",
+) -> Optional[VerifiedEquationResult]:
+    """Evaluate definite or indefinite integrals symbolically with VCAA marking steps."""
+    parsed = _parse_integral_latex(integral_latex)
+    if parsed is None:
+        return None
+    body_raw, var_name, lo_raw, hi_raw = parsed
+    body_norm = body_raw.replace(r"\log_{e}", r"\ln").replace(r"\log_e", r"\ln")
+    integrand = parse_sympy(body_norm)
+    if integrand is None:
+        return None
+
+    var = next((s for s in integrand.free_symbols if s.name == var_name), sp.Symbol(var_name))
+    v_tex = sp.latex(var)
+    antideriv = sp.integrate(integrand, var)
+    if antideriv.has(sp.Integral):
+        return None
+    anti_tex = _fmt_vce_latex(sp.latex(antideriv))
+    rule = get_assessment_rule(topic_slug)
+
+    if lo_raw is not None and hi_raw is not None:
+        lo_expr = parse_sympy(lo_raw.replace(r"\log_{e}", r"\ln").replace(r"\log_e", r"\ln"))
+        hi_expr = parse_sympy(hi_raw.replace(r"\log_{e}", r"\ln").replace(r"\log_e", r"\ln"))
+        if lo_expr is None or hi_expr is None:
+            return None
+        upper_val = sp.simplify(antideriv.subs(var, hi_expr))
+        lower_val = sp.simplify(antideriv.subs(var, lo_expr))
+        exact_val = sp.simplify(upper_val - lower_val)
+        lo_tex = _fmt_vce_latex(sp.latex(lo_expr))
+        hi_tex = _fmt_vce_latex(sp.latex(hi_expr))
+        up_tex = _fmt_vce_latex(sp.latex(upper_val))
+        low_tex = _fmt_vce_latex(sp.latex(lower_val))
+        ans_tex = _fmt_vce_latex(sp.latex(exact_val))
+
+        steps: List[str] = [
+            f"Setup — Identify the integrand and terminal bounds: "
+            f"\\(\\int_{{{lo_tex}}}^{{{hi_tex}}} {_fmt_vce_latex(sp.latex(integrand))}\\,d{v_tex}\\).",
+            f"Antiderivative — Find an antiderivative \\(F({v_tex})\\) without needing \\(+ c\\) for a definite integral: "
+            f"\\(F({v_tex}) = {anti_tex}\\).",
+            f"Fundamental Theorem — Substitute the upper limit first, then subtract the lower limit: "
+            f"\\(\\left[{anti_tex}\\right]_{{{lo_tex}}}^{{{hi_tex}}} = F({hi_tex}) - F({lo_tex})\\).",
+            f"Evaluate Bounds — Compute exact values at each endpoint: "
+            f"\\(\\left({up_tex}\\right) - \\left({low_tex}\\right) = {ans_tex}\\).",
+            f"VCAA Notation — {_format_notation_note(rule.required_notation[0])}",
+            f"Answer — State the exact definite integral value: \\({ans_tex}\\).",
+        ]
+        return VerifiedEquationResult(
+            verified_answer_latex=ans_tex,
+            model_answer_matched=True,
+            vcaa_steps=tuple(steps),
+            domain_filtered_count=0,
+        )
+
+    ans_tex = f"{anti_tex} + c"
+    steps = [
+        f"Setup — Identify the integrand with respect to \\({v_tex}\\): "
+        f"\\(\\int {_fmt_vce_latex(sp.latex(integrand))}\\,d{v_tex}\\).",
+        f"Antiderivative — Apply the standard integration rule to obtain \\({anti_tex}\\).",
+        f"VCAA Notation — {_format_notation_note(rule.required_notation[0])}",
+        f"Answer — Include the constant of integration \\(c \\in \\mathbb{{R}}\\): \\({ans_tex}\\).",
+    ]
+    return VerifiedEquationResult(
+        verified_answer_latex=ans_tex,
+        model_answer_matched=True,
+        vcaa_steps=tuple(steps),
+        domain_filtered_count=0,
+    )
+
+
+def resolve_vcaa_worked_solution(
+    question_latex: str,
+    question_text: str = "",
+    model_answer_latex: str = "",
+    topic_slug: str = "differentiation",
+) -> Optional[VerifiedEquationResult]:
+    """Dispatch worked-step generation by mathematical form, independent of topic slug."""
+    candidate = (question_latex or "").strip()
+    text = (question_text or "").strip()
+
+    if r"\int" in candidate or r"\int" in text:
+        res = build_integration_vcaa_steps(
+            integral_latex=candidate if r"\int" in candidate else text,
+            topic_slug=topic_slug,
+        )
+        if res is not None:
+            return res
+
+    if "=" in candidate and not re.match(r"^(?:y|f\(x\)|g\(x\)|h\(x\))\s*=", candidate):
+        res = verify_equation_answer(
+            equation_latex=candidate,
+            model_answer_latex=model_answer_latex,
+            topic_slug=topic_slug,
+        )
+        if res is not None:
+            return res
+
+    if (
+        topic_slug == "differentiation"
+        or re.search(r"\b(?:differentiate|derivative|gradient|stationary)\b|dy/dx|f'\(", text, re.I)
+    ):
+        res = build_differentiation_vcaa_steps(
+            curve_latex=candidate,
+            topic_slug=topic_slug,
+        )
+        if res is not None:
+            return res
+
+    return None

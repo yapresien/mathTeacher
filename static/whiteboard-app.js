@@ -600,7 +600,7 @@ window.loadProblemOntoWhiteboard = function (item) {
     return pane;
   }
 
-  function renderVcaaStepsInRightPane(steps, fallbackAnswer) {
+  function renderVcaaStepsInRightPane(steps, fallbackAnswer, source) {
     ensureSolutionSlider();
     const body = document.getElementById("solutionPaneBody");
     if (!body) return;
@@ -617,7 +617,9 @@ window.loadProblemOntoWhiteboard = function (item) {
     bannerTitle.textContent = "VCAA Worked Solution";
     const bannerSub = document.createElement("div");
     bannerSub.style.cssText = "font-size:0.84rem;margin-top:3px;";
-    bannerSub.textContent = steps.length + " step(s) verified symbolically.";
+    bannerSub.textContent = source === "sympy_vcaa"
+      ? steps.length + " step(s) verified symbolically."
+      : steps.length + " step(s) drafted by tutor model.";
     banner.appendChild(bannerTitle);
     banner.appendChild(bannerSub);
     body.appendChild(banner);
@@ -745,7 +747,7 @@ window.loadProblemOntoWhiteboard = function (item) {
         const steps = Array.isArray(sdata.steps) && sdata.steps.length
           ? sdata.steps
           : ["No steps returned for this expression."];
-        renderVcaaStepsInRightPane(steps, sdata.exact_answer_latex || "");
+        renderVcaaStepsInRightPane(steps, sdata.exact_answer_latex || "", sdata.source || "");
       } catch (err) {
         renderVcaaStepsInRightPane(["Error: " + (err && err.message ? err.message : String(err))], "");
       } finally {

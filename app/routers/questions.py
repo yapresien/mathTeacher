@@ -1,4 +1,8 @@
-from app.services.equation_verifier import build_differentiation_vcaa_steps, verify_equation_answer
+from app.services.equation_verifier import (
+    build_differentiation_vcaa_steps,
+    resolve_vcaa_worked_solution,
+    verify_equation_answer,
+)
 from collections import deque
 import random
 import re
@@ -457,22 +461,15 @@ async def generate_worked_solution(
     sympy_steps: list[str] = []
     verified_ans = (exact_answer_latex or "").strip()
 
-    eq_check = verify_equation_answer(
-        equation_latex=question_latex,
+    resolved = resolve_vcaa_worked_solution(
+        question_latex=question_latex,
+        question_text=question_text,
         model_answer_latex=verified_ans,
         topic_slug=slug,
     )
-    if eq_check is not None:
-        sympy_steps = list(eq_check.vcaa_steps)
-        verified_ans = eq_check.verified_answer_latex
-    elif slug == "differentiation":
-        diff_check = build_differentiation_vcaa_steps(
-            curve_latex=question_latex,
-            topic_slug=slug,
-        )
-        if diff_check is not None:
-            sympy_steps = list(diff_check.vcaa_steps)
-            verified_ans = diff_check.verified_answer_latex
+    if resolved is not None:
+        sympy_steps = list(resolved.vcaa_steps)
+        verified_ans = resolved.verified_answer_latex
 
     if sympy_steps:
         out_steps = filter_hint_steps(sympy_steps) if hints_only else sympy_steps
@@ -486,7 +483,7 @@ async def generate_worked_solution(
     sys_prompt = (
         "You are a Grade 12 VCE Mathematics teacher writing concise VCAA marking steps.\n"
         f"{build_assessment_prompt_block(slug, exam_type)}\n"
-        "Output 3 to 5 numbered lines only (Setup, Method, Simplification, Answer). "
+        "Output numbered lines using 'Label — explanation' format (e.g. Setup — ..., Method — ..., Simplification — ..., Answer — ...). "
         "Wrap inline math in \\( ... \\)."
     )
     user_prompt = (

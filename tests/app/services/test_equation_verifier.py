@@ -66,3 +66,27 @@ def test_build_differentiation_vcaa_steps_chain_product_and_quotient():
         )
         assert parsed is not None
         assert sp.simplify(parsed - expected_expr) == 0
+
+
+def test_build_integration_vcaa_steps_definite_inverse_tan():
+    from app.services.equation_verifier import build_integration_vcaa_steps
+
+    res = build_integration_vcaa_steps(r"\int_0^1 \frac{1}{1 + x^2}\,dx")
+    assert res is not None
+    assert res.verified_answer_latex == r"\frac{\pi}{4}"
+    assert any(step.startswith("Antiderivative —") for step in res.vcaa_steps)
+    assert any(step.startswith("Fundamental Theorem —") for step in res.vcaa_steps)
+    assert any(step.startswith("Evaluate Bounds —") for step in res.vcaa_steps)
+
+
+def test_resolve_vcaa_worked_solution_dispatches_by_form_across_topics():
+    from app.services.equation_verifier import resolve_vcaa_worked_solution
+
+    pdf_res = resolve_vcaa_worked_solution(
+        question_latex=r"\int_0^1 2x\,dx",
+        question_text="Find the probability over [0, 1].",
+        topic_slug="probability_and_statistics",
+    )
+    assert pdf_res is not None
+    assert pdf_res.verified_answer_latex == "1"
+    assert any(step.startswith("Fundamental Theorem —") for step in pdf_res.vcaa_steps)
