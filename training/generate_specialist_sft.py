@@ -215,6 +215,93 @@ def _build_spec_probability_rows(rng: random.Random, n: int) -> List[Dict[str, o
             )
     return rows
 
+
+def _build_spec_logic_and_proof_rows(rng: random.Random, n: int) -> List[Dict[str, object]]:
+    rows: List[Dict[str, object]] = []
+    k_sym = sp.Symbol("k", integer=True)
+    while len(rows) < n:
+        kind = len(rows) % 3
+        if kind == 0:
+            coeff = rng.choice([2, 3, 4, 5])
+            offset = rng.choice([1, 2, 3])
+            expr = sp.expand((coeff * k_sym + offset) ** 2 - offset**2)
+            factored = sp.factor(expr / coeff)
+            rows.append(
+                _spec_row(
+                    "logic_and_proof",
+                    rf"For a direct divisibility proof with \(n = {coeff}k + {offset}\) (\(k \in \mathbb{{Z}}\)), express \(rac{{n^2 - {offset**2}}}{{{coeff}}}\) in terms of \(k\).",
+                    rf"rac{{({coeff}k + {offset})^2 - {offset**2}}}{{{coeff}}}",
+                    sp.latex(factored),
+                )
+            )
+        elif kind == 1:
+            m = rng.choice([2, 3, 4, 5])
+            n0 = rng.choice([1, 2, 3])
+            base_val = m * n0 * (n0 + 1) // 2
+            rows.append(
+                _spec_row(
+                    "logic_and_proof",
+                    rf"In a proof by mathematical induction for \(\sum_{{r=1}}^{{n}} {m}r = rac{{{m}n(n + 1)}}{{2}}\), evaluate the base case at \(n = {n0}\).",
+                    rf"\sum_{{r=1}}^{{{n0}}} {m}r",
+                    str(base_val),
+                )
+            )
+        else:
+            a = rng.choice([3, 5, 7])
+            b = rng.choice([2, 4, 6])
+            even_expr = sp.expand((2 * k_sym + a) ** 2 + b)
+            half_expr = sp.simplify(even_expr / 2)
+            rows.append(
+                _spec_row(
+                    "logic_and_proof",
+                    rf"Using the contrapositive with an odd integer \(n = 2k + {a}\) (\(k \in \mathbb{{Z}}\)), write \(rac{{n^2 + {b}}}{{2}}\) in terms of \(k\).",
+                    rf"rac{{(2k + {a})^2 + {b}}}{{2}}",
+                    sp.latex(half_expr),
+                )
+            )
+    return rows
+
+def _build_spec_vectors_rows(rng: random.Random, n: int) -> List[Dict[str, object]]:
+    rows: List[Dict[str, object]] = []
+    comps = [-3, -2, -1, 1, 2, 3, 4]
+    while len(rows) < n:
+        kind = len(rows) % 3
+        a = sp.Matrix([rng.choice(comps), rng.choice(comps), rng.choice(comps)])
+        b = sp.Matrix([rng.choice(comps), rng.choice(comps), rng.choice(comps)])
+        if b.norm() == 0:
+            continue
+        if kind == 0:
+            dot_val = a.dot(b)
+            rows.append(
+                _spec_row(
+                    "vectors",
+                    rf"Find the dot product of \(\mathbf{{a}} = ({a[0]}, {a[1]}, {a[2]})\) and \(\mathbf{{b}} = ({b[0]}, {b[1]}, {b[2]})\).",
+                    rf"({a[0]}, {a[1]}, {a[2]}) \cdot ({b[0]}, {b[1]}, {b[2]})",
+                    sp.latex(dot_val),
+                )
+            )
+        elif kind == 1:
+            cross_vec = a.cross(b)
+            rows.append(
+                _spec_row(
+                    "vectors",
+                    rf"Find the cross product \(\mathbf{{a}} 	imes \mathbf{{b}}\) for \(\mathbf{{a}} = ({a[0]}, {a[1]}, {a[2]})\) and \(\mathbf{{b}} = ({b[0]}, {b[1]}, {b[2]})\).",
+                    rf"({a[0]}, {a[1]}, {a[2]}) 	imes ({b[0]}, {b[1]}, {b[2]})",
+                    rf"({cross_vec[0]}, {cross_vec[1]}, {cross_vec[2]})",
+                )
+            )
+        else:
+            scalar_res = sp.simplify(a.dot(b) / b.norm())
+            rows.append(
+                _spec_row(
+                    "vectors",
+                    rf"Find the exact scalar resolute of \(\mathbf{{a}} = ({a[0]}, {a[1]}, {a[2]})\) in the direction of \(\mathbf{{b}} = ({b[0]}, {b[1]}, {b[2]})\).",
+                    rf"rac{{\mathbf{{a}} \cdot \mathbf{{b}}}}{{|\mathbf{{b}}|}}",
+                    sp.latex(scalar_res),
+                )
+            )
+    return rows
+
 def generate_mixed_vce_sft(
     out_dir: Path = Path("data/sft"),
     per_topic_track: int = 80,
@@ -235,6 +322,8 @@ def generate_mixed_vce_sft(
         _build_spec_differentiation_rows,
         _build_spec_integration_rows,
         _build_spec_probability_rows,
+        _build_spec_logic_and_proof_rows,
+        _build_spec_vectors_rows,
     ):
         candidates.extend(builder(rng, per_topic_track * 2))
 
