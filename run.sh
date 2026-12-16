@@ -1,1 +1,1 @@
-VLM_MODEL="qwen2.5vl:7b" REASONING_MODEL="mathmentor-differentiation:8b" uvicorn main:app --reload --port 8080
+VLM_MODEL="qwen2.5vl:7b" REASONING_MODEL="mathmentor-vce:8b-r1-gen-val" uvicorn main:app --reload --port 8080
