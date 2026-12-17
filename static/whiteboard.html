@@ -6,7 +6,7 @@
   <title>Whiteboard — Live Session</title>
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
-  <link rel="stylesheet" href="/static/whiteboard.css?v=48">
+  <link rel="stylesheet" href="/static/whiteboard.css?v=52">
 
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
@@ -97,6 +97,14 @@
       <button type="button" id="newStageBtn" class="sheet-tab add" title="New rough sheet">+ Rough</button>
     </div>
     <div class="sheet-tab-actions">
+      <span id="sessionStatus" class="session-status" hidden>
+        <span id="sessionModeLabel" class="session-mode-label">Practice</span>
+        <select id="sessionQuestionSelect" class="session-question-select" title="Jump to question" aria-label="Jump to question" hidden></select>
+        <span id="sessionProgress" class="session-progress">0 / 10</span>
+        <span id="sessionTimer" class="session-timer" hidden></span>
+        <button type="button" id="sessionReattemptBtn" class="session-action" hidden>↻ Reattempt</button>
+        <button type="button" id="sessionFinishBtn" class="session-action finish" hidden>Finish Test</button>
+      </span>
       <span id="sheetModeNote" class="sheet-mode-note">Main sheet · submitted</span>
       <button type="button" id="backToMainBtn" class="sheet-action hidden">← Back to Main</button>
       <button type="button" id="selectToolBtn" class="sheet-action hidden" title="Select an area of rough work to copy to Main">✂ Select area</button>
@@ -174,6 +182,7 @@
       <div class="status-banner" id="statusBanner">
         <strong id="statusTitle">Checking…</strong>
         <div id="statusFeedback" style="font-size:0.85rem; margin-top:4px;">Waiting for tutor verification…</div>
+        <div id="resultScore" class="result-score" hidden></div>
         <div id="hintText" style="margin-top:8px; font-size:0.85rem;"></div>
       </div>
 
@@ -187,7 +196,7 @@
       <div class="section-title">Step-by-Step Check</div>
       <div id="stepsList"></div>
 
-      <div class="section-title">Reference Solution</div>
+      <div class="section-title" id="referenceSolutionTitle">Reference Solution</div>
       <div id="finalRefContainer" style="margin-top:6px;"></div>
       <div id="vcaaStepsPanel" style="margin-top:10px;font-size:0.9rem;"></div>
 
@@ -199,7 +208,8 @@
 
   <script src="/static/whiteboard.js?v=49"></script>
   <script src="/static/math-ui.js?v=25"></script>
-  <script src="/static/whiteboard-app.js?v=60"></script>
+  <script src="/static/session-mode.js?v=5"></script>
+  <script src="/static/whiteboard-app.js?v=65"></script>
   <script>
     (function () {
       const rail = document.getElementById('sideToolbar');
@@ -218,7 +228,7 @@
     })();
   </script>
   <script src="/static/right-pane.js?v=25"></script>
-<script src="/static/history.js?v=43"></script>
+<script src="/static/history.js?v=44"></script>
 
   <script src="/static/split-makeover.js?v=18"></script>
 </body>

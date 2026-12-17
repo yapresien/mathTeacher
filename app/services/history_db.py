@@ -35,6 +35,8 @@ EXTRA_COLUMNS = {
     "attempt_number": "INTEGER DEFAULT 1",
     "parent_submission_id": "TEXT DEFAULT ''",
     "raw_meta_json": "TEXT DEFAULT '{}'",
+    "evaluation_pending": "INTEGER DEFAULT 0",
+    "session_question_index": "INTEGER DEFAULT 0",
 }
 
 def _connect() -> sqlite3.Connection:
@@ -183,6 +185,8 @@ def save_submission(
     attempt_number: int = 1,
     parent_submission_id: str = "",
     raw_meta: Optional[Dict[str, Any]] = None,
+    evaluation_pending: bool = False,
+    session_question_index: int = 0,
 ) -> str:
     init_db()
     sub_id = uuid.uuid4().hex[:16]
@@ -193,16 +197,19 @@ def save_submission(
 
     total_marks = max(1, int(marks or 3))
     q_type = detect_question_type(question_text, sub_skill)
-    err_code, first_bad = classify_mistake(
-        final_correct=final_answer_correct,
-        sub_skill=sub_skill,
-        question_type=q_type,
-        steps=step_by_step,
-        student_steps=student_steps,
-        final_answer=final_answer_latex,
-        tutor_hint=tutor_hint,
-    )
-    earned = compute_marks_earned(total_marks, final_answer_correct, step_by_step)
+    if evaluation_pending:
+        err_code, first_bad, earned = "PENDING", 0, 0
+    else:
+        err_code, first_bad = classify_mistake(
+            final_correct=final_answer_correct,
+            sub_skill=sub_skill,
+            question_type=q_type,
+            steps=step_by_step,
+            student_steps=student_steps,
+            final_answer=final_answer_latex,
+            tutor_hint=tutor_hint,
+        )
+        earned = compute_marks_earned(total_marks, final_answer_correct, step_by_step)
     study_date = datetime.now(LOCAL_TZ).strftime("%Y-%m-%d")
 
     with _connect() as conn:
@@ -218,8 +225,9 @@ def save_submission(
                 question_text, question_latex, image_url,
                 problem_type, student_steps_json, final_answer_latex,
                 reference_solution_latex, final_answer_correct,
-                step_by_step_json, tutor_hint
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                step_by_step_json, tutor_hint, evaluation_pending,
+                session_question_index
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 sub_id,
@@ -258,6 +266,8 @@ def save_submission(
                 1 if final_answer_correct else 0,
                 json.dumps(step_by_step, ensure_ascii=False),
                 tutor_hint,
+                1 if evaluation_pending else 0,
+                max(0, int(session_question_index or 0)),
             ),
         )
     return sub_id
@@ -269,6 +279,8 @@ def recompute_all_analytics() -> int:
     with _connect() as conn:
         rows = conn.execute("SELECT * FROM submissions").fetchall()
         for r in rows:
+            if r["evaluation_pending"]:
+                continue
             steps = json.loads(r["step_by_step_json"] or "[]")
             s_steps = json.loads(r["student_steps_json"] or "[]")
             q_type = detect_question_type(r["question_text"] or "", r["sub_skill"] or "")
@@ -301,7 +313,7 @@ def list_submissions(
     topic: str = "",
 ) -> List[Dict[str, Any]]:
     init_db()
-    clauses: List[str] = []
+    clauses: List[str] = ["evaluation_pending = 0"]
     params: List[Any] = []
     if status == "correct":
         clauses.append("final_answer_correct = 1")
@@ -328,7 +340,8 @@ def list_submissions(
                    sub_skill, question_type, error_code, first_failed_step,
                    time_spent_sec, input_device, attempt_number,
                    question_text, question_latex, image_url,
-                   final_answer_latex, final_answer_correct
+                   final_answer_latex, final_answer_correct,
+                   evaluation_pending, session_question_index
             FROM submissions
             {where}
             ORDER BY datetime(created_at) DESC, rowid DESC
@@ -358,8 +371,11 @@ def get_submission(sub_id: str) -> Optional[Dict[str, Any]]:
 def get_analytics_report(topic: str = "") -> Dict[str, Any]:
     """Compute full assessment breakdown & repeated-mistake patterns from raw history."""
     init_db()
-    where = "WHERE LOWER(topic) = LOWER(?)" if topic else ""
-    params = (topic,) if topic else ()
+    where = "WHERE evaluation_pending = 0"
+    params: Tuple[Any, ...] = ()
+    if topic:
+        where += " AND LOWER(topic) = LOWER(?)"
+        params = (topic,)
 
     with _connect() as conn:
         rows = conn.execute(
@@ -567,3 +583,101 @@ def delete_submission(sub_id: str) -> bool:
     if img_path.exists():
         img_path.unlink()
     return True
+
+
+def delete_pending_for_question(session_id: str, question_index: int) -> int:
+    """Replace any prior pending attempt for this test question."""
+    init_db()
+    with _connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT id FROM submissions
+            WHERE evaluation_pending = 1 AND session_id = ? AND session_question_index = ?
+            """,
+            (session_id, int(question_index or 0)),
+        ).fetchall()
+        for row in rows:
+            conn.execute("DELETE FROM submissions WHERE id = ?", (row["id"],))
+    for row in rows:
+        img_path = SUBMISSIONS_DIR / f"{row['id']}.jpg"
+        if img_path.exists():
+            img_path.unlink()
+    return len(rows)
+
+
+def list_pending_submissions(session_id: str) -> List[Dict[str, Any]]:
+    init_db()
+    with _connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM submissions
+            WHERE evaluation_pending = 1 AND session_id = ?
+            ORDER BY session_question_index ASC, datetime(created_at) ASC, rowid ASC
+            """,
+            (session_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def finalize_submission(
+    sub_id: str,
+    *,
+    question_latex: str,
+    problem_type: str,
+    student_steps: List[str],
+    final_answer_latex: str,
+    reference_solution_latex: str,
+    final_answer_correct: bool,
+    step_by_step: List[Dict[str, Any]],
+    tutor_hint: str,
+    sub_skill: str,
+) -> Optional[Dict[str, Any]]:
+    """Evaluate a previously saved pending test attempt and persist the verdict."""
+    init_db()
+    with _connect() as conn:
+        row = conn.execute("SELECT * FROM submissions WHERE id = ?", (sub_id,)).fetchone()
+        if not row:
+            return None
+        q_type = detect_question_type(row["question_text"] or "", sub_skill or "")
+        err_code, first_bad = classify_mistake(
+            final_correct=final_answer_correct,
+            sub_skill=sub_skill or "",
+            question_type=q_type,
+            steps=step_by_step,
+            student_steps=student_steps,
+            final_answer=final_answer_latex,
+            tutor_hint=tutor_hint,
+        )
+        earned = compute_marks_earned(row["marks"] or 3, final_answer_correct, step_by_step)
+        conn.execute(
+            """
+            UPDATE submissions
+            SET question_latex = ?, problem_type = ?, student_steps_json = ?,
+                final_answer_latex = ?, reference_solution_latex = ?,
+                final_answer_correct = ?, step_by_step_json = ?,
+                tutor_hint = ?, sub_skill = ?, question_type = ?,
+                error_code = ?, first_failed_step = ?, steps_count = ?,
+                valid_steps_count = ?, marks_earned = ?, evaluation_pending = 0
+            WHERE id = ?
+            """,
+            (
+                question_latex,
+                problem_type,
+                json.dumps(student_steps, ensure_ascii=False),
+                final_answer_latex,
+                reference_solution_latex,
+                1 if final_answer_correct else 0,
+                json.dumps(step_by_step, ensure_ascii=False),
+                tutor_hint,
+                sub_skill or "",
+                q_type,
+                err_code,
+                first_bad,
+                len(step_by_step),
+                sum(1 for s in step_by_step if s.get("valid")),
+                earned,
+                sub_id,
+            ),
+        )
+        updated = conn.execute("SELECT * FROM submissions WHERE id = ?", (sub_id,)).fetchone()
+    return {**dict(updated), "final_answer_correct": bool(updated["final_answer_correct"])} if updated else None

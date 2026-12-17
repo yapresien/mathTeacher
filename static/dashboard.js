@@ -410,12 +410,10 @@
   };
 
   function populateSubTopicSelect() {
-    const scopeSel = document.getElementById('dashAnalyticsScope');
     const subSel = document.getElementById('dashTopic');
     const trackSel = document.getElementById('dashTrack');
     if (!subSel) return;
 
-    const selectedScope = scopeSel ? scopeSel.value : '';
     const track = (trackSel && trackSel.value) || 'METHODS';
     subSel.innerHTML = '';
 
@@ -469,11 +467,20 @@
       }
     };
 
-    if (!selectedScope) {
-      Object.keys(SUBTOPIC_CATALOG).forEach(slug => appendTopicGroup(slug, true));
-    } else {
-      appendTopicGroup(selectedScope, false);
-    }
+    Object.keys(SUBTOPIC_CATALOG).forEach(slug => appendTopicGroup(slug, true));
+    syncDrillButton();
+  }
+
+  function syncDrillButton() {
+    const drillBtn = document.getElementById('startDrillBtn');
+    const topicSel = document.getElementById('dashTopic');
+    if (!drillBtn || !topicSel) return;
+    const raw = topicSel.value || '';
+    const subSkill = raw.includes('::') ? raw.split('::', 2)[1] : '';
+    drillBtn.disabled = !subSkill;
+    drillBtn.title = subSkill
+      ? 'Start a 10-question drill for the selected sub-skill'
+      : 'Select a specific sub-skill above to start a Drill';
   }
 
   document.querySelectorAll('.role-tab').forEach(btn => {
@@ -490,7 +497,6 @@
     currentScope = scopeSel.value;
     scopeSel.addEventListener('change', () => {
       currentScope = scopeSel.value;
-      populateSubTopicSelect();
       refreshView();
     });
   }
@@ -502,22 +508,98 @@
     });
   }
 
+  const launchTopicSel = document.getElementById('dashTopic');
+  if (launchTopicSel) {
+    launchTopicSel.addEventListener('change', syncDrillButton);
+  }
+
   populateSubTopicSelect();
 
-  document.getElementById('startSessionBtn').addEventListener('click', () => {
-    const rawVal = document.getElementById('dashTopic').value || 'differentiation::';
-    const [topicSlug, subSkill] = rawVal.includes('::') ? rawVal.split('::', 2) : [rawVal, ''];
+  function launchWhiteboard(mode, options) {
+    options = options || {};
+    let topicSlug = '';
+    let subSkill = '';
+    if (options.topic) {
+      topicSlug = options.topic;
+    } else {
+      const rawVal = document.getElementById('dashTopic').value || 'differentiation::';
+      const parts = rawVal.includes('::') ? rawVal.split('::', 2) : [rawVal, ''];
+      topicSlug = parts[0];
+      subSkill = parts[1];
+    }
+    const isTest = mode === 'sac' || mode === 'mock_exam';
     const params = {
       topic: topicSlug || 'differentiation',
-      track: document.getElementById('dashTrack').value,
-      mode: document.getElementById('dashMode').value,
+      track: options.track || document.getElementById('dashTrack').value,
+      mode: mode,
       auto: '1',
     };
-    if (subSkill) {
+    if (subSkill && mode === 'drill') {
       params.skill = subSkill;
     }
+    if (isTest) {
+      params.test = '1';
+    }
     window.location.href = whiteboardUrl(params);
-  });
+  }
+
+  const startPracticeBtn = document.getElementById('startPracticeBtn');
+  if (startPracticeBtn) {
+    startPracticeBtn.addEventListener('click', () => launchWhiteboard('practice'));
+  }
+  const startDrillBtn = document.getElementById('startDrillBtn');
+  if (startDrillBtn) {
+    startDrillBtn.addEventListener('click', () => launchWhiteboard('drill'));
+  }
+
+  // "Take Test" workflow: type of test + topic + track, then start timed test.
+  const takeTestModal = document.getElementById('takeTestModal');
+  const openTestModalBtn = document.getElementById('openTestModalBtn');
+  const cancelTestModalBtn = document.getElementById('cancelTestModalBtn');
+  const beginTestBtn = document.getElementById('beginTestBtn');
+  const testTypeSelect = document.getElementById('testTypeSelect');
+  const testTopicSelect = document.getElementById('testTopicSelect');
+  const testTrackSelect = document.getElementById('testTrackSelect');
+
+  function openTestModal() {
+    if (!takeTestModal) return;
+    const dashTopicSel = document.getElementById('dashTopic');
+    if (dashTopicSel && testTopicSelect) {
+      const slug = (dashTopicSel.value || '').split('::')[0];
+      const hasOption = Array.prototype.some.call(
+        testTopicSelect.options,
+        (opt) => opt.value === slug
+      );
+      if (slug && hasOption) testTopicSelect.value = slug;
+    }
+    const dashTrackSel = document.getElementById('dashTrack');
+    if (dashTrackSel && testTrackSelect) {
+      testTrackSelect.value = dashTrackSel.value;
+    }
+    takeTestModal.hidden = false;
+    if (testTypeSelect) testTypeSelect.focus();
+  }
+  function closeTestModal() {
+    if (takeTestModal) takeTestModal.hidden = true;
+  }
+  if (openTestModalBtn) openTestModalBtn.addEventListener('click', openTestModal);
+  if (cancelTestModalBtn) cancelTestModalBtn.addEventListener('click', closeTestModal);
+  if (takeTestModal) {
+    takeTestModal.addEventListener('click', (ev) => {
+      if (ev.target === takeTestModal) closeTestModal();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && !takeTestModal.hidden) closeTestModal();
+    });
+  }
+  if (beginTestBtn) {
+    beginTestBtn.addEventListener('click', () => {
+      const mode = testTypeSelect ? testTypeSelect.value : 'sac';
+      const topic = testTopicSelect ? testTopicSelect.value : 'differentiation';
+      const track = testTrackSelect ? testTrackSelect.value : 'METHODS';
+      launchWhiteboard(mode, { topic: topic, track: track });
+    });
+  }
 
   document.getElementById('recomputeBtn').addEventListener('click', async () => {
     await fetch('/history/recompute', { method: 'POST' });

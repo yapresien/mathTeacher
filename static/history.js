@@ -158,6 +158,7 @@
       </div>
     `).join('') || '<div class="hist-empty">No steps transcribed.</div>';
 
+    const isTest = ['sac', 'mock_exam'].includes((item.session_mode || '').toLowerCase());
     detailEl.innerHTML = `
       <div class="hist-detail-header">
         <div>
@@ -188,8 +189,9 @@
           ${errPill}
         </div>
         <div><strong>Your Final Line:</strong> \\( ${item.final_answer_latex || '—'} \\)</div>
+        ${isTest ? '<div><strong>Test mode:</strong> Evaluation only — hints and worked solutions are not shown for SAC / Mock Exam attempts.</div>' : `
         <div><strong>Reference Solution:</strong> \\( ${item.reference_solution_latex || '—'} \\)</div>
-        <div><strong>Tutor Feedback:</strong> ${item.tutor_hint || ''}</div>
+        <div><strong>Tutor Feedback:</strong> ${item.tutor_hint || ''}</div>`}
       </div>
     `;
 

@@ -39,8 +39,17 @@ async def api_recompute_history():
 @router.get("/{sub_id}")
 async def api_get_history_detail(sub_id: str):
     item = get_submission(sub_id)
-    if not item:
+    if not item or item.get("evaluation_pending"):
         raise HTTPException(status_code=404, detail="Submission not found")
+    if (item.get("session_mode") or "").lower() in {"sac", "mock_exam"}:
+        # SAC / Mock Exam attempts are evaluation-only: never expose hints,
+        # reference solutions, or stored ground truth through the API.
+        item["reference_solution_latex"] = ""
+        item["tutor_hint"] = ""
+        raw_meta = item.get("raw_meta")
+        if isinstance(raw_meta, dict):
+            raw_meta.pop("ground_truth_latex", None)
+            raw_meta.pop("ground_truth_problem", None)
     return item
 
 @router.delete("/{sub_id}")

@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
-  <link rel="stylesheet" href="/static/dashboard.css?v=2" />
+  <link rel="stylesheet" href="/static/dashboard.css?v=5" />
 </head>
 <body>
   <header class="dash-topbar">
@@ -18,13 +18,98 @@
         <p>Methods &amp; Specialist Practice Studio</p>
       </div>
     </div>
-        <div class="role-switcher" role="tablist" aria-label="Dashboard View Role" style="display:flex;gap:4px;background:#161624;padding:4px;border-radius:10px;border:1px solid rgba(255,255,255,0.12);">
-      <button type="button" class="pill role-tab active" data-role="student">Student</button>
-      <button type="button" class="pill role-tab" data-role="teacher">Teacher</button>
-      <button type="button" class="pill role-tab" data-role="parent">Parent</button>
+      <div class="dash-topbar-actions">
+      <div class="role-switcher" role="tablist" aria-label="Dashboard View Role" style="display:flex;gap:4px;background:#161624;padding:4px;border-radius:10px;border:1px solid rgba(255,255,255,0.12);">
+        <button type="button" class="pill role-tab active" data-role="student">Student</button>
+        <button type="button" class="pill role-tab" data-role="teacher">Teacher</button>
+        <button type="button" class="pill role-tab" data-role="parent">Parent</button>
+      </div>
+      <a href="/whiteboard" class="btn-secondary">Blank Whiteboard</a>
     </div>
-    <div class="dash-launch-controls">
-      <select id="dashAnalyticsScope" title="Assessment Scope">
+  </header>
+
+  <!-- ========== TAKE TEST WORKFLOW MODAL ========== -->
+  <div id="takeTestModal" class="test-modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="takeTestTitle">
+    <div class="test-modal-card">
+      <h2 id="takeTestTitle">Take Test</h2>
+      <p class="test-modal-note">
+        Choose the test type and topic. Tests are timed 10-question series — hints and worked
+        solutions are locked, answers are saved per question, and evaluation runs when you click Finish Test.
+      </p>
+      <label class="test-modal-field">
+        <span>Type of test</span>
+        <select id="testTypeSelect">
+          <option value="sac">SAC Test — 45 minutes</option>
+          <option value="mock_exam">Mock Exam — 60 minutes</option>
+        </select>
+      </label>
+      <label class="test-modal-field">
+        <span>Topic</span>
+        <select id="testTopicSelect">
+          <option value="functions_and_graphs">Functions &amp; Graphs</option>
+          <option value="exponentials_logs_and_trig">Exponentials, Logs &amp; Trig</option>
+          <option value="differentiation" selected>Differentiation</option>
+          <option value="integration">Integration</option>
+          <option value="probability_and_statistics">Probability &amp; Statistics</option>
+        </select>
+      </label>
+      <label class="test-modal-field">
+        <span>Track</span>
+        <select id="testTrackSelect">
+          <option value="METHODS">Methods</option>
+          <option value="SPECIALIST">Specialist</option>
+        </select>
+      </label>
+      <div class="test-modal-actions">
+        <button type="button" id="cancelTestModalBtn" class="btn-secondary">Cancel</button>
+        <button type="button" id="beginTestBtn" class="btn-test">Start Test →</button>
+      </div>
+    </div>
+  </div>
+
+  <main class="dash-container">
+    <!-- ========== START A SESSION ========== -->
+    <section class="session-launcher" aria-label="Start a session">
+      <div class="session-launcher-head">
+        <h2>Start a Session</h2>
+        <p>Choose a topic and track, then pick Practice or Drill. Take Test opens a separate test setup dialog.</p>
+      </div>
+      <div class="session-launcher-controls">
+        <label class="launch-field">
+          <span>Topic / sub-skill</span>
+          <select id="dashTopic" title="Topic or sub-skill" aria-label="Topic or sub-skill"></select>
+        </label>
+        <label class="launch-field">
+          <span>Track</span>
+          <select id="dashTrack" title="Track">
+            <option value="METHODS">Methods</option>
+            <option value="SPECIALIST">Specialist</option>
+          </select>
+        </label>
+      </div>
+      <div class="session-mode-cards">
+        <div class="session-mode-card">
+          <h3>Practice</h3>
+          <p>10 questions across the whole selected topic, with hints, worked solutions and instant scoring.</p>
+          <button type="button" id="startPracticeBtn" class="btn-primary">Start Practice →</button>
+        </div>
+        <div class="session-mode-card">
+          <h3>Drill</h3>
+          <p>10 questions focused on the selected sub-skill, with hints, worked solutions and instant scoring.</p>
+          <button type="button" id="startDrillBtn" class="btn-primary" disabled title="Select a specific sub-skill above to start a Drill">Start Drill →</button>
+        </div>
+        <div class="session-mode-card test-mode-card">
+          <h3>Take Test</h3>
+          <p>Timed SAC or Mock Exam. Hints are locked; evaluation runs after Finish Test. You will choose the test type, topic and track next.</p>
+          <button type="button" id="openTestModalBtn" class="btn-test">Take Test…</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== DASHBOARD ANALYTICS FILTER ========== -->
+    <div class="dashboard-filter-row">
+      <label for="dashAnalyticsScope">Dashboard analytics scope</label>
+      <select id="dashAnalyticsScope" title="Filter dashboard analytics by topic">
         <option value="">All Topics (General)</option>
         <option value="functions_and_graphs">Functions &amp; Graphs</option>
         <option value="exponentials_logs_and_trig">Exponentials, Logs &amp; Trig</option>
@@ -32,24 +117,9 @@
         <option value="integration">Integration</option>
         <option value="probability_and_statistics">Probability &amp; Statistics</option>
       </select>
-
-      <select id="dashTopic" title="Sub-Topic / Content" aria-label="Sub-Topic or Related Content"></select>
-      <select id="dashTrack" title="Track">
-        <option value="METHODS">Methods</option>
-        <option value="SPECIALIST">Specialist</option>
-      </select>
-      <select id="dashMode" title="Session Mode">
-        <option value="practice">Practice</option>
-        <option value="drill">Drill Test</option>
-        <option value="sac">SAC Test</option>
-        <option value="mock_exam">Mock Exam</option>
-      </select>
-      <button type="button" id="startSessionBtn" class="btn-primary">Start Solving →</button>
-      <a href="/whiteboard" class="btn-secondary">Blank Whiteboard</a>
+      <span class="dashboard-filter-note">Filters the metrics and lists below only. It does not change your session topic.</span>
     </div>
-  </header>
 
-  <main class="dash-container">
     <!-- KPI Strip -->
     <section class="kpi-grid" aria-label="Overall Readiness Metrics">
       <div class="kpi-card">
@@ -111,6 +181,6 @@
     </div>
   </main>
 
-  <script src="/static/dashboard.js?v=3"></script>
+  <script src="/static/dashboard.js?v=7"></script>
 </body>
 </html>

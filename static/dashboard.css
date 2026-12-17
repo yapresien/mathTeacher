@@ -25,17 +25,20 @@ body {
 .dash-brand h1 { font-size: 1.1rem; color: #f8fafc; }
 .dash-brand p { font-size: 0.78rem; color: #94a3b8; }
 
-.dash-launch-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.dash-launch-controls select {
-  padding: 8px 12px; border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: #232336; color: #f8fafc; font-size: 0.88rem;
-}
+.dash-topbar-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .btn-primary {
   padding: 9px 16px; border-radius: 8px; border: none;
   background: #4f6ef7; color: #fff; font-weight: 700; font-size: 0.9rem; cursor: pointer;
 }
 .btn-primary:hover { background: #3f5ee7; }
+.btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-test {
+  padding: 9px 16px; border-radius: 8px; border: 1px solid #ef4444;
+  background: #b91c1c; color: #fff; font-weight: 700; font-size: 0.9rem; cursor: pointer;
+}
+.btn-test:hover { background: #991b1b; }
+.btn-primary.btn-test { border: 1px solid #ef4444; background: #b91c1c; }
+.btn-primary.btn-test:hover { background: #991b1b; }
 .btn-secondary {
   padding: 8px 14px; border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -43,6 +46,129 @@ body {
   font-size: 0.86rem; font-weight: 600;
 }
 .btn-secondary:hover { background: #2f2f46; }
+
+/* Session launcher */
+.session-launcher {
+  margin-bottom: 16px;
+  padding: 18px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #1e1e2f;
+}
+.session-launcher-head { margin-bottom: 14px; }
+.session-launcher-head h2 { font-size: 1.05rem; color: #f8fafc; margin-bottom: 4px; }
+.session-launcher-head p { font-size: 0.8rem; color: #94a3b8; line-height: 1.4; }
+.session-launcher-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.launch-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 230px;
+  color: #cbd5e1;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.launch-field select,
+.dashboard-filter-row select {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #232336;
+  color: #f8fafc;
+  font-size: 0.88rem;
+}
+.session-mode-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 860px) {
+  .session-mode-cards { grid-template-columns: 1fr; }
+}
+.session-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 14px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #181828;
+}
+.session-mode-card h3 { font-size: 0.92rem; color: #f8fafc; }
+.session-mode-card p { flex: 1; font-size: 0.77rem; color: #94a3b8; line-height: 1.4; }
+.session-mode-card button { align-self: flex-start; }
+.session-mode-card.test-mode-card { border-color: rgba(239, 68, 68, 0.35); }
+.dashboard-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 16px;
+  color: #cbd5e1;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.dashboard-filter-note { color: #94a3b8; font-size: 0.74rem; font-weight: 500; }
+
+/* Take Test workflow modal */
+.test-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(7, 9, 20, 0.72);
+}
+.test-modal-overlay[hidden] { display: none; }
+.test-modal-card {
+  width: min(440px, 100%);
+  padding: 22px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #1e1e2f;
+  color: #f1f5f9;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.5);
+}
+.test-modal-card h2 { font-size: 1.2rem; color: #f8fafc; margin-bottom: 8px; }
+.test-modal-note {
+  margin-bottom: 16px;
+  color: #94a3b8;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+.test-modal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 12px;
+  color: #cbd5e1;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.test-modal-field select {
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #232336;
+  color: #f8fafc;
+  font-size: 0.9rem;
+}
+.test-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
 
 .dash-container { max-width: 1280px; margin: 0 auto; padding: 22px 20px 40px; }
 

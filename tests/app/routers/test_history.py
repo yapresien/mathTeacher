@@ -74,10 +74,15 @@ def test_history_filtering_analytics_and_recompute_endpoints(client, sample_work
     assert recomp.status_code == 200
     assert recomp.json()["recomputed_rows"] == 2
 
-    # 5. Verify detail & delete cleanup
+    # 5. Verify detail & delete cleanup. Test-mode attempts stay
+    # evaluation-only: no tutor hint or reference solution is returned.
     sub_id = mock_only[0]["id"]
     detail = client.get(f"/history/{sub_id}").json()
-    assert "3e^{3x}" in detail["tutor_hint"]
+    assert detail["tutor_hint"] == ""
+    assert detail["reference_solution_latex"] == ""
+    assert detail["final_answer_correct"] is False
+    practice_detail = client.get(f"/history/{correct_only[0]['id']}").json()
+    assert practice_detail["reference_solution_latex"]
     assert client.delete(f"/history/{sub_id}").status_code == 200
     assert client.get(f"/history/{sub_id}").status_code == 404
 
@@ -133,7 +138,20 @@ def test_dashboard_and_whiteboard_routes_render(client):
     r_dash = client.get("/")
     assert r_dash.status_code == 200
     assert "VCE MathMentor" in r_dash.text
+    assert "startPracticeBtn" in r_dash.text
+    assert "startDrillBtn" in r_dash.text
+    assert "openTestModalBtn" in r_dash.text
+    assert "takeTestModal" in r_dash.text
+    assert "testTypeSelect" in r_dash.text
+    assert "testTopicSelect" in r_dash.text
+    assert "dashAnalyticsScope" in r_dash.text
+    assert "dashMode" not in r_dash.text
+    assert "startSessionBtn" not in r_dash.text
+    assert "startTestBtn" not in r_dash.text
+    assert "dashTestMode" not in r_dash.text
 
     r_wb = client.get("/whiteboard")
     assert r_wb.status_code == 200
     assert "boardCanvas" in r_wb.text
+    assert "sessionFinishBtn" in r_wb.text
+    assert "session-mode.js" in r_wb.text

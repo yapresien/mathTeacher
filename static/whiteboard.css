@@ -656,6 +656,256 @@ html, body, #sheetScroll {
 .sheet-tab.add { border-style: dashed; background: transparent; }
 .sheet-tab-actions { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .sheet-mode-note { font-size: 0.8rem; font-weight: 600; color: #64748b; }
+
+/* ---------- Session mode / 10-question series ---------- */
+.session-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.session-status[hidden] { display: none; }
+.session-mode-label {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #1e293b;
+  color: #ffffff;
+  font-size: 0.68rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.session-progress { color: #0f172a; }
+.session-question-select {
+  max-width: 112px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.session-question-select[hidden] { display: none; }
+.session-timer {
+  padding-left: 8px;
+  border-left: 1px solid #cbd5e1;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+  transition: color 0.2s ease;
+}
+.session-timer[hidden] { display: none; }
+.session-timer.session-timer-warn {
+  color: #ca8a04; /* crimson-yellow / amber warning at 20 minutes left */
+  font-weight: 800;
+}
+.session-timer.session-timer-danger {
+  color: #dc2626; /* red danger at 5 minutes left */
+  font-weight: 800;
+  animation: sessionTimerPulse 1s ease-in-out infinite;
+}
+@keyframes sessionTimerPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+.result-score {
+  margin-top: 6px;
+  padding: 4px 8px;
+  display: inline-block;
+  border-radius: 7px;
+  background: #e2e8f0;
+  color: #0f172a;
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+.result-score[hidden] { display: none; }
+.status-banner.pending {
+  border-color: #f59e0b;
+  background: #fffbeb;
+  color: #78350f;
+}
+.session-action {
+  min-height: 28px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid #94a3b8;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.session-action[hidden] { display: none; }
+.session-action.finish {
+  border-color: #b91c1c;
+  background: #b91c1c;
+  color: #ffffff;
+}
+.session-action:disabled { opacity: 0.55; cursor: wait; }
+body.mm-session-exam .session-mode-label { background: #b91c1c; }
+
+/* Test finish summary modal */
+.session-finish-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.55);
+}
+.session-finish-overlay[hidden] { display: none; }
+.session-finish-card {
+  width: min(920px, 100%);
+  max-height: 86vh;
+  overflow-y: auto;
+  padding: 20px;
+  border-radius: 14px;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
+}
+.session-finish-card h2 { margin: 0 0 6px; font-size: 1.25rem; }
+.session-finish-score {
+  margin: 8px 0 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f1f5f9;
+  font-weight: 700;
+}
+.session-finish-note {
+  margin-bottom: 12px;
+  color: #64748b;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+.session-finish-table-wrap {
+  overflow-x: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+.session-finish-table {
+  width: 100%;
+  min-width: 680px;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+.session-finish-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 9px 10px;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-transform: uppercase;
+  border-bottom: 1px solid #cbd5e1;
+}
+.session-finish-table td {
+  padding: 10px;
+  vertical-align: top;
+  border-bottom: 1px solid #e2e8f0;
+}
+.session-finish-table tr:last-child td { border-bottom: 0; }
+.session-col-problem { width: 42%; }
+.session-col-submission { width: 18%; }
+.session-col-eval { width: 28%; }
+.session-col-score { width: 12%; white-space: nowrap; }
+.session-q-label {
+  display: block;
+  margin-bottom: 4px;
+  color: #1e293b;
+  font-size: 0.76rem;
+}
+.session-q-text { color: #334155; line-height: 1.4; }
+.session-result-thumb {
+  display: block;
+  width: 100%;
+  max-width: 120px;
+  max-height: 92px;
+  object-fit: contain;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #fff;
+}
+.session-result-caption {
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 0.68rem;
+}
+.session-result-missing { color: #94a3b8; font-size: 0.78rem; }
+.session-result-eval { font-weight: 800; }
+.session-result-eval.ok { color: #15803d; }
+.session-result-eval.bad { color: #b91c1c; }
+.session-result-feedback {
+  margin-top: 3px;
+  color: #475569;
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+.session-result-error {
+  margin-top: 3px;
+  color: #b91c1c;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+.session-result-answer {
+  margin-top: 3px;
+  color: #64748b;
+  font-size: 0.72rem;
+  word-break: break-word;
+}
+.session-col-score strong { font-size: 0.94rem; color: #0f172a; }
+.session-col-score strong.muted { color: #94a3b8; }
+.session-score-unit { color: #94a3b8; font-size: 0.68rem; }
+.session-finish-list { display: flex; flex-direction: column; gap: 8px; }
+.session-finish-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  font-size: 0.84rem;
+}
+.session-finish-item .ok { color: #15803d; font-weight: 700; white-space: nowrap; }
+.session-finish-item .bad { color: #b91c1c; font-weight: 700; white-space: nowrap; }
+.session-finish-close {
+  margin-top: 14px;
+  width: 100%;
+  min-height: 42px;
+  border: 0;
+  border-radius: 9px;
+  background: #1e293b;
+  color: #ffffff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* SAC / Mock Exam: hints and worked solutions stay locked. */
+body.mm-session-exam #getNextHintBtn,
+body.mm-session-exam #showWorkedSolutionBtn,
+body.mm-session-exam #mmVerticalRail [data-view="hints"],
+body.mm-session-exam #mmVerticalRail [data-view="solution"],
+body.mm-session-exam #referenceSolutionTitle,
+body.mm-session-exam #finalRefContainer,
+body.mm-session-exam #vcaaStepsPanel {
+  display: none !important;
+}
 .sheet-action {
   min-height: 44px;
   padding: 6px 14px;

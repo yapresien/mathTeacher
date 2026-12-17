@@ -63,10 +63,145 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
   }
 
   /* =========================================================================
-     NEXT QUESTION
+     QUESTION DISPLAY + NEXT QUESTION
      ========================================================================= */
-  genQuestionBtn.addEventListener("click", async function () {
+  function displayGeneratedQuestion(qData) {
+    if (!qData) return;
     const qBox = document.getElementById("generatedQuestionBox");
+
+    document.getElementById("genExamBadge").textContent = qData.exam_type || "";
+    document.getElementById("genMarksBadge").textContent =
+      qData.marks + (qData.marks === 1 ? " mark" : " marks");
+    window.__currentQuestion = qData;
+
+    const renderWorkedSteps = function (steps) {
+      const panel = document.getElementById("vcaaStepsPanel");
+      if (!panel) return;
+      panel.innerHTML = "";
+      if (!Array.isArray(steps) || steps.length === 0) return;
+      const heading = document.createElement("div");
+      heading.className = "section-title";
+      heading.style.marginTop = "8px";
+      heading.textContent = "VCAA Worked Steps (" + steps.length + ")";
+      panel.appendChild(heading);
+      const list = document.createElement("ol");
+      list.style.cssText = "margin:6px 0 0 18px;padding:0;";
+      steps.forEach(function (stepText) {
+        const li = document.createElement("li");
+        li.style.marginBottom = "4px";
+        li.textContent = stepText;
+        list.appendChild(li);
+      });
+      panel.appendChild(list);
+      if (typeof window.renderMathInElement === "function") {
+        window.renderMathInElement(panel, {
+          delimiters: [{ left: "\\(", right: "\\)", display: false }],
+        });
+      }
+    };
+
+    renderWorkedSteps([]);
+
+    let showSolBtn = document.getElementById("showWorkedSolutionBtn");
+    if (!showSolBtn && qBox) {
+      showSolBtn = document.createElement("button");
+      showSolBtn.id = "showWorkedSolutionBtn";
+      showSolBtn.type = "button";
+      showSolBtn.textContent = "Show Worked Solution";
+      showSolBtn.style.cssText = "margin-top:8px;padding:4px 10px;font-size:0.82rem;cursor:pointer;";
+      showSolBtn.addEventListener("click", async function () {
+        const cur = window.__currentQuestion;
+        if (!cur) return;
+        showSolBtn.disabled = true;
+        showSolBtn.textContent = "Loading steps...";
+        try {
+          const sfd = new FormData();
+          sfd.append("topic", cur.topic || "");
+          sfd.append("exam_type", cur.exam_type || "Exam 1 (Tech-Free)");
+          sfd.append("question_text", cur.question_text || "");
+          sfd.append("question_latex", cur.question_latex || "");
+          sfd.append("exact_answer_latex", cur.exact_answer_latex || "");
+          const sres = await fetch("/vcaa-worked-solution", { method: "POST", body: sfd });
+          if (sres.ok) {
+            const sdata = await sres.json();
+            renderWorkedSteps(sdata.steps || []);
+            document.body.classList.add("pane-open");
+            const tab = document.querySelector("#rightPane .pane-tab");
+            if (tab) tab.textContent = "»";
+          }
+        } finally {
+          showSolBtn.disabled = false;
+          showSolBtn.textContent = "Show Worked Solution";
+        }
+      });
+      qBox.appendChild(showSolBtn);
+    }
+
+    window.renderMixedText(
+      document.getElementById("genQuestionText"),
+      qData.question_text
+    );
+
+    const mathEl = document.getElementById("genQuestionMath");
+    const normText = window.cleanLatex(qData.question_text || "").replace(/\s+/g, "");
+    const normExpr = window.cleanLatex(qData.question_latex || "").replace(/\s+/g, "");
+    if (normExpr && normText.includes(normExpr)) {
+      mathEl.innerHTML = "";
+      mathEl.classList.add("hidden");
+    } else {
+      mathEl.classList.remove("hidden");
+      window.renderDualMath(mathEl, qData.question_latex);
+    }
+
+    activeGroundTruthLatex = qData.exact_answer_latex || "";
+    currentGeneratedProblemLatex = qData.question_latex || "";
+    document.getElementById("curriculum").value = "VCE";
+    if (qBox) qBox.classList.remove("hidden");
+    questionStartedAt = Date.now();
+    const scoreEl = document.getElementById("resultScore");
+    if (scoreEl) {
+      scoreEl.hidden = true;
+      scoreEl.textContent = "";
+    }
+    const errCardEl = document.getElementById("errorCard");
+    if (errCardEl) errCardEl.classList.add("hidden");
+    const statusBannerEl = document.getElementById("statusBanner");
+    if (statusBannerEl) statusBannerEl.className = "status-banner";
+    const progressEl = document.getElementById("progressBar");
+    if (progressEl) progressEl.style.width = "0%";
+    const elapsedEl = document.getElementById("elapsedTimer");
+    if (elapsedEl) elapsedEl.textContent = "0.0s";
+    const statusTitleEl = document.getElementById("statusTitle");
+    if (statusTitleEl) statusTitleEl.textContent = "Awaiting submission";
+    const statusFeedbackEl = document.getElementById("statusFeedback");
+    if (statusFeedbackEl) {
+      statusFeedbackEl.textContent =
+        "Write your solution on the main sheet, then click Submit Work.";
+    }
+    const hintEl = document.getElementById("hintText");
+    if (hintEl) hintEl.textContent = "";
+    const problemEl = document.getElementById("problemContainer");
+    if (problemEl) problemEl.innerHTML = "";
+    const typeEl = document.getElementById("problemTypeBadge");
+    if (typeEl) typeEl.textContent = "—";
+    const stepsEl = document.getElementById("stepsList");
+    if (stepsEl) stepsEl.innerHTML = "";
+    const refEl = document.getElementById("finalRefContainer");
+    if (refEl) refEl.innerHTML = "";
+    const vcaaEl = document.getElementById("vcaaStepsPanel");
+    if (vcaaEl) vcaaEl.innerHTML = "";
+    if (document.body.classList.contains("mm-session-exam")) {
+      // Test mode is evaluation-only: never leave a worked solution open
+      // from an earlier practice question.
+      document.body.classList.remove("solution-pane-open");
+      const solPaneBody = document.getElementById("solutionPaneBody");
+      if (solPaneBody) solPaneBody.innerHTML = "";
+    }
+    if (window.__wbNewQuestion) window.__wbNewQuestion(qData);
+  }
+  window.__wbDisplayQuestion = displayGeneratedQuestion;
+
+  genQuestionBtn.addEventListener("click", async function () {
     genQuestionBtn.disabled = true;
     const origLabel = genQuestionBtn.textContent;
 
@@ -77,107 +212,20 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
     }, 100);
 
     try {
-      const fd = new FormData();
-      fd.append("topic", document.getElementById("topicSelect").value);
-      const trackEl = document.getElementById("trackSelect");
-      if (trackEl) fd.append("track", trackEl.value);
-      fd.append("exam_type", document.getElementById("examTypeSelect").value);
-
-      const res = await fetch("/generate-question", { method: "POST", body: fd });
-      if (!res.ok) throw new Error("Failed to generate question (" + res.status + ")");
-      const qData = await res.json();
-
-      document.getElementById("genExamBadge").textContent = qData.exam_type;
-      document.getElementById("genMarksBadge").textContent =
-        qData.marks + (qData.marks === 1 ? " mark" : " marks");
-      window.__currentQuestion = qData;
-
-      const renderWorkedSteps = function (steps) {
-        const panel = document.getElementById("vcaaStepsPanel");
-        if (!panel) return;
-        panel.innerHTML = "";
-        if (!Array.isArray(steps) || steps.length === 0) return;
-        const heading = document.createElement("div");
-        heading.className = "section-title";
-        heading.style.marginTop = "8px";
-        heading.textContent = "VCAA Worked Steps (" + steps.length + ")";
-        panel.appendChild(heading);
-        const list = document.createElement("ol");
-        list.style.cssText = "margin:6px 0 0 18px;padding:0;";
-        steps.forEach(function (stepText) {
-          const li = document.createElement("li");
-          li.style.marginBottom = "4px";
-          li.textContent = stepText;
-          list.appendChild(li);
-        });
-        panel.appendChild(list);
-        if (typeof window.renderMathInElement === "function") {
-          window.renderMathInElement(panel, {
-            delimiters: [{ left: "\\(", right: "\\)", display: false }],
-          });
-        }
-      };
-
-      renderWorkedSteps([]);
-
-      let showSolBtn = document.getElementById("showWorkedSolutionBtn");
-      if (!showSolBtn) {
-        const qBox = document.getElementById("generatedQuestionBox");
-        if (qBox) {
-          showSolBtn = document.createElement("button");
-          showSolBtn.id = "showWorkedSolutionBtn";
-          showSolBtn.type = "button";
-          showSolBtn.textContent = "Show Worked Solution";
-          showSolBtn.style.cssText = "margin-top:8px;padding:4px 10px;font-size:0.82rem;cursor:pointer;";
-          showSolBtn.addEventListener("click", async function () {
-            const cur = window.__currentQuestion;
-            if (!cur) return;
-            showSolBtn.disabled = true;
-            showSolBtn.textContent = "Loading steps...";
-            try {
-              const sfd = new FormData();
-              sfd.append("topic", cur.topic || "");
-              sfd.append("exam_type", cur.exam_type || "Exam 1 (Tech-Free)");
-              sfd.append("question_text", cur.question_text || "");
-              sfd.append("question_latex", cur.question_latex || "");
-              sfd.append("exact_answer_latex", cur.exact_answer_latex || "");
-              const sres = await fetch("/vcaa-worked-solution", { method: "POST", body: sfd });
-              if (sres.ok) {
-                const sdata = await sres.json();
-                renderWorkedSteps(sdata.steps || []);
-                document.body.classList.add("pane-open");
-                const tab = document.querySelector("#rightPane .pane-tab");
-                if (tab) tab.textContent = "»";
-              }
-            } finally {
-              showSolBtn.disabled = false;
-              showSolBtn.textContent = "Show Worked Solution";
-            }
-          });
-          qBox.appendChild(showSolBtn);
-        }
-      }
-      window.renderMixedText(
-        document.getElementById("genQuestionText"),
-        qData.question_text
-      );
-
-      const mathEl = document.getElementById("genQuestionMath");
-      const normText = window.cleanLatex(qData.question_text).replace(/\s+/g, "");
-      const normExpr = window.cleanLatex(qData.question_latex).replace(/\s+/g, "");
-      if (normExpr && normText.includes(normExpr)) {
-        mathEl.innerHTML = "";
-        mathEl.classList.add("hidden");
+      if (typeof window.__wbSessionTakeNextQuestion === "function") {
+        await window.__wbSessionTakeNextQuestion();
       } else {
-        mathEl.classList.remove("hidden");
-        window.renderDualMath(mathEl, qData.question_latex);
-      }
+        const fd = new FormData();
+        fd.append("topic", document.getElementById("topicSelect").value);
+        const trackEl = document.getElementById("trackSelect");
+        if (trackEl) fd.append("track", trackEl.value);
+        fd.append("exam_type", document.getElementById("examTypeSelect").value);
 
-      activeGroundTruthLatex = qData.exact_answer_latex || "";
-      currentGeneratedProblemLatex = qData.question_latex || "";
-      document.getElementById("curriculum").value = "VCE";
-      qBox.classList.remove("hidden");
-      if (window.__wbNewQuestion) window.__wbNewQuestion(qData);
+        const res = await fetch("/generate-question", { method: "POST", body: fd });
+        if (!res.ok) throw new Error("Failed to generate question (" + res.status + ")");
+        const qData = await res.json();
+        displayGeneratedQuestion(qData);
+      }
     } catch (err) {
       alert("Question generator error: " + err.message);
     } finally {
@@ -186,6 +234,65 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
       genQuestionBtn.textContent = origLabel;
     }
   });
+
+  /* =========================================================================
+     TEST MODE — save answer per question, evaluate only on Finish Test
+     ========================================================================= */
+  async function handleTestSubmit(formData) {
+    const qIndex = typeof window.__wbSessionCurrentIndex === "function"
+      ? window.__wbSessionCurrentIndex()
+      : 0;
+    formData.append("session_question_index", String(qIndex));
+
+    openResultsPanel();
+    if (timerId) clearInterval(timerId);
+    document.getElementById("errorCard").classList.add("hidden");
+    document.getElementById("statusBanner").className = "status-banner pending";
+    document.getElementById("statusTitle").textContent = "Answer saved — pending evaluation";
+    document.getElementById("statusFeedback").textContent =
+      "Question " + (qIndex + 1) + " is recorded for this test. You can reattempt it; evaluation runs only when Finish Test is clicked.";
+    const scoreEl = document.getElementById("resultScore");
+    if (scoreEl) {
+      scoreEl.hidden = false;
+      scoreEl.textContent = "Score: pending final evaluation";
+    }
+    document.getElementById("hintText").textContent =
+      "SAC / Mock Exam mode is evaluation-only — hints and worked solutions are not available.";
+    document.getElementById("problemContainer").innerHTML = "";
+    document.getElementById("problemTypeBadge").textContent = "—";
+    document.getElementById("stepsList").innerHTML = "";
+    document.getElementById("finalRefContainer").innerHTML = "";
+    const vcaaPanel = document.getElementById("vcaaStepsPanel");
+    if (vcaaPanel) vcaaPanel.innerHTML = "";
+    document.getElementById("progressBar").style.width = "100%";
+
+    try {
+      const res = await fetch("/test-submit", { method: "POST", body: formData });
+      const data = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        throw new Error(data.detail || ("HTTP " + res.status));
+      }
+      if (window.__wbMarkSubmitted) window.__wbMarkSubmitted();
+      if (window.__wbSetSheetSubmitted) window.__wbSetSheetSubmitted(true);
+      if (window.__wbSessionMarkPending) window.__wbSessionMarkPending(qIndex, data);
+      if (window.__wbSessionToast) {
+        window.__wbSessionToast("✓ Answer saved for Question " + (qIndex + 1) + " — pending evaluation.");
+      }
+    } catch (err) {
+      document.getElementById("errorCard").classList.remove("hidden");
+      document.getElementById("errorMessage").textContent = err.message;
+      document.getElementById("statusBanner").className = "status-banner err";
+      document.getElementById("statusTitle").textContent = "Save failed";
+      document.getElementById("statusFeedback").textContent =
+        "Your work is still on the sheet — check the connection and submit again.";
+      if (scoreEl) {
+        scoreEl.hidden = true;
+        scoreEl.textContent = "";
+      }
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
 
   /* =========================================================================
      SUBMIT WORK — 3-part progressive streaming
@@ -222,7 +329,8 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
     if (qTextEl) formData.append("question_text", qTextEl.textContent.trim());
     if (qMarksEl) formData.append("marks", (qMarksEl.textContent || "3").replace(/\D/g, "") || "3");
     formData.append("session_mode", modeEl ? modeEl.value : "practice");
-    formData.append("session_id", currentSessionId);
+    formData.append("session_id", window.__wbSessionId || currentSessionId);
+    formData.append("session_title", window.__wbSessionTitle || "");
     formData.append("time_spent_sec", String(elapsedSec));
     formData.append("stroke_count", String(telem.strokeCount || 0));
     formData.append("undo_count", String(telem.undoCount || 0));
@@ -245,6 +353,16 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
       }
     }
 
+    const submitMode = ((modeEl && modeEl.value) || "practice").toLowerCase();
+    if (submitMode === "sac" || submitMode === "mock_exam") {
+      await handleTestSubmit(formData);
+      return;
+    }
+    const submitQuestionIndex = typeof window.__wbSessionCurrentIndex === "function"
+      ? window.__wbSessionCurrentIndex()
+      : 0;
+    formData.append("session_question_index", String(submitQuestionIndex));
+
     openResultsPanel();
 
     document.getElementById("errorCard").classList.add("hidden");
@@ -252,6 +370,11 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
     document.getElementById("statusTitle").textContent = "Checking…";
     document.getElementById("statusFeedback").textContent =
       "Waiting for tutor verification…";
+    const resultScoreEl = document.getElementById("resultScore");
+    if (resultScoreEl) {
+      resultScoreEl.hidden = true;
+      resultScoreEl.textContent = "";
+    }
     document.getElementById("hintText").innerHTML = "";
     document.getElementById("problemContainer").innerHTML = "";
     document.getElementById("problemTypeBadge").textContent = "—";
@@ -354,6 +477,7 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
             // Submitted: archive the workspace (rough sheets stay intact for
             // correction/review) instead of purging the draft.
             if (window.__wbMarkSubmitted) window.__wbMarkSubmitted();
+            if (window.__wbSetSheetSubmitted) window.__wbSetSheetSubmitted(true);
             document.getElementById("progressBar").style.width = "100%";
             const banner = document.getElementById("statusBanner");
             banner.className =
@@ -364,14 +488,33 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
                 : "Needs Another Look";
             document.getElementById("statusFeedback").textContent =
               payload.overall_feedback;
-            window.renderMixedText(
-              document.getElementById("hintText"),
-              payload.targeted_hint
-            );
-            window.renderDualMath(
-              document.getElementById("finalRefContainer"),
-              payload.reference_solution_latex
-            );
+            const scoreNode = document.getElementById("resultScore");
+            if (scoreNode) {
+              if (typeof payload.marks_earned === "number" && typeof payload.marks === "number") {
+                scoreNode.hidden = false;
+                scoreNode.textContent =
+                  "Score: " + payload.marks_earned + " / " + payload.marks + " marks";
+              } else {
+                scoreNode.hidden = true;
+              }
+            }
+            if (window.__wbSessionRecordResult) {
+              window.__wbSessionRecordResult(submitQuestionIndex, payload);
+            }
+            if (document.body.classList.contains("mm-session-exam")) {
+              document.getElementById("hintText").textContent =
+                "Evaluation only — hints and worked solutions are not available during SAC / Mock Exam.";
+              document.getElementById("finalRefContainer").innerHTML = "";
+            } else {
+              window.renderMixedText(
+                document.getElementById("hintText"),
+                payload.targeted_hint
+              );
+              window.renderDualMath(
+                document.getElementById("finalRefContainer"),
+                payload.reference_solution_latex
+              );
+            }
           } else if (type === "error") {
             throw new Error(payload.message);
           }
@@ -400,6 +543,22 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
   let sheetSubmitted = false;
   let toastTimer = null;
 
+  window.__wbSetSheetSubmitted = function (value) {
+    sheetSubmitted = !!value;
+  };
+  window.__wbIsSheetSubmitted = function () {
+    return !!sheetSubmitted;
+  };
+  window.__wbResetQuestionTimer = function () {
+    questionStartedAt = Date.now();
+  };
+  window.__wbBeginReattempt = function () {
+    sheetSubmitted = false;
+    if (window.__wbReattemptWorkspace) window.__wbReattemptWorkspace();
+    if (window.__wbResetQuestionTimer) window.__wbResetQuestionTimer();
+    showActionPrompt("↻ Reattempt started — your next submission replaces the saved answer.", 3200);
+  };
+
   function showActionPrompt(msg, durationMs = 3200) {
     if (!toastEl) return;
     toastEl.textContent = msg;
@@ -410,11 +569,6 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
     }
   }
 
-  // Mark sheet as submitted whenever submitBtn runs or finishes
-  submitBtn.addEventListener('click', () => {
-    sheetSubmitted = true;
-  }, true);
-
   if (resetBtn) {
     resetBtn.addEventListener('click', () => {
       sheetSubmitted = false;
@@ -424,30 +578,66 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
 
   function waitForSubmissionComplete() {
     return new Promise((resolve) => {
-      if (!submitBtn.disabled) {
-        // Wait one tick for submitBtn click handler to disable the button, then wait until re-enabled
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        try { obs && obs.disconnect(); } catch (_) {}
+        if (timeoutId) clearTimeout(timeoutId);
+        resolve();
+      };
+      let obs = null;
+      let timeoutId = null;
+      const waitForEnabled = () => {
+        obs = new MutationObserver(() => {
+          if (!submitBtn.disabled) finish();
+        });
+        obs.observe(submitBtn, { attributes: true, attributeFilter: ['disabled'] });
+        // LLM grading / test evaluation can take a while; keep waiting until
+        // the real final state instead of racing ahead and clearing the sheet.
+        timeoutId = setTimeout(finish, 180000);
+      };
+      if (submitBtn.disabled) {
+        waitForEnabled();
+      } else {
+        // The submit click handler disables the button synchronously before
+        // its first await, so check again on the next tick.
         setTimeout(() => {
-          if (!submitBtn.disabled) return resolve();
-          const obs = new MutationObserver(() => {
-            if (!submitBtn.disabled) {
-              obs.disconnect();
-              resolve();
-            }
-          });
-          obs.observe(submitBtn, { attributes: true, attributeFilter: ['disabled'] });
-          setTimeout(() => { obs.disconnect(); resolve(); }, 30000);
+          if (submitBtn.disabled) waitForEnabled();
+          else finish();
         }, 50);
-        return;
       }
-      resolve();
     });
   }
+
+  window.__wbAutoSubmitIfInk = async function () {
+    const hasInk = window.__wbHasMainInk
+      ? window.__wbHasMainInk()
+      : (window.Whiteboard && typeof window.Whiteboard.isEmpty === 'function'
+        ? !window.Whiteboard.isEmpty()
+        : false);
+    if (!hasInk || sheetSubmitted) return true;
+    submitBtn.click();
+    await waitForSubmissionComplete();
+    const errCardEl = document.getElementById('errorCard');
+    if (errCardEl && !errCardEl.classList.contains('hidden')) return false;
+    return true;
+  };
 
   // Capture-phase listener intercepts Next Question before default question fetch
   let bypassAutoSubmit = false;
   nextBtn.addEventListener('click', async (e) => {
     if (bypassAutoSubmit) {
       bypassAutoSubmit = false;
+      return;
+    }
+    if (typeof window.__wbSessionCanAdvance === "function" && !window.__wbSessionCanAdvance()) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const reason = typeof window.__wbSessionBlockedReason === "function"
+        ? window.__wbSessionBlockedReason()
+        : "Cannot advance right now.";
+      if (window.__wbSessionToast) window.__wbSessionToast(reason);
       return;
     }
     const hasInk = window.__wbHasMainInk
@@ -586,7 +776,7 @@ window.loadProblemOntoWhiteboard = function (item) {
     if (track && document.getElementById('trackSelect')) document.getElementById('trackSelect').value = track;
     if (mode && document.getElementById('sessionModeSelect')) document.getElementById('sessionModeSelect').value = mode;
     if (skill) pendingTargetSubSkill = skill;
-    if (auto === '1' && document.getElementById('genQuestionBtn')) {
+    if (auto === '1' && document.getElementById('genQuestionBtn') && !window.__wbSessionAutoHandlesBoot) {
       document.getElementById('genQuestionBtn').click();
     }
   });
@@ -2130,6 +2320,15 @@ window.loadProblemOntoWhiteboard = function (item) {
     captureLiveToActiveSlot(false);
     persistNow();
   };
+  window.__wbReattemptWorkspace = function () {
+    if (!workspace) return;
+    workspace.submitted = false;
+    workspace.main = freshSheetState();
+    workspace.links = [];
+    workspace.active = { kind: "main", stageId: null };
+    applyWorkspaceToCanvas();
+    persistSoon();
+  };
   window.__wbClearDraft = window.__wbMarkSubmitted;
   window.__wbEnsureMainActive = function () {
     if (workspace && workspace.active.kind !== "main") switchSheet("main", null, {});
@@ -2209,7 +2408,11 @@ window.loadProblemOntoWhiteboard = function (item) {
   }
   function recoverLocal() {
     const params = new URLSearchParams(window.location.search);
-    if (params.get("retry") || params.get("auto") === "1") return null;
+    if (
+      params.get("retry") ||
+      params.get("auto") === "1" ||
+      params.get("test") === "1"
+    ) return null;
     let env = null;
     try {
       const store = readStore();
@@ -2223,6 +2426,14 @@ window.loadProblemOntoWhiteboard = function (item) {
     return env;
   }
   async function recoverFromServer(localEnv) {
+    const params = new URLSearchParams(window.location.search);
+    if (
+      params.get("retry") ||
+      params.get("auto") === "1" ||
+      params.get("test") === "1"
+    ) {
+      return;
+    }
     try {
       const r = await fetch("/drafts/latest");
       if (!r.ok) return;

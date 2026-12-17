@@ -25,7 +25,14 @@ from app.services.math_validator import (
     solve_reference_latex,
 )
 from app.utils.image_ops import optimize_image_for_vlm
-from app.services.history_db import save_submission
+from app.services import history_db
+from app.services.history_db import (
+    compute_marks_earned,
+    delete_pending_for_question,
+    finalize_submission,
+    list_pending_submissions,
+    save_submission,
+)
 from app.utils.xml_parser import extract_all_tags, extract_tag
 from training.topics import differentiation as diff_topic
 
@@ -73,8 +80,10 @@ async def validate_stream(
     input_device: Optional[str] = Form("unknown"),
     attempt_number: Optional[int] = Form(1),
     parent_submission_id: Optional[str] = Form(""),
+    session_question_index: Optional[int] = Form(0),
 ) -> StreamingResponse:
     raw_bytes = await image.read()
+    test_mode = (session_mode or "").lower() in {"sac", "mock_exam"}
 
     async def event_generator() -> AsyncGenerator[str, None]:
         try:
@@ -130,9 +139,10 @@ async def validate_stream(
                 problem_type=ocr_data["problem_type"],
                 problem_latex=ocr_data["unsolved_problem_latex"],
             )
+            steps_dump = [step.model_dump() for step in steps_eval]
             yield _format_sse(
                 "part2_steps",
-                {"step_by_step": [step.model_dump() for step in steps_eval]},
+                {"step_by_step": steps_dump},
             )
 
             yield _format_sse(
@@ -140,7 +150,11 @@ async def validate_stream(
                 {
                     "step": 3,
                     "total": 3,
-                    "message": "Part 3/3: Verifying final answer & generating tutor hint...",
+                    "message": (
+                        "Part 3/3: Verifying final answer..."
+                        if test_mode
+                        else "Part 3/3: Verifying final answer & generating tutor hint..."
+                    ),
                 },
             )
 
@@ -177,6 +191,13 @@ async def validate_stream(
                 target_latex=ref_ans,
                 curriculum=curriculum,topic=str(locals().get("topic") or "differentiation"))
 
+            if test_mode:
+                summary = (
+                    "Correct — your final answer is mathematically exact."
+                    if is_correct
+                    else "Not quite — your final answer does not match the expected answer."
+                )
+
             detected_sub_skill = ""
             if diff_topic.TOPIC_FILTER_RE.search(topic or ""):
                 detected_sub_skill = diff_topic.classify(
@@ -197,7 +218,7 @@ async def validate_stream(
                 final_answer_latex=ocr_data["final_answer_latex"],
                 reference_solution_latex=ref_ans,
                 final_answer_correct=is_correct,
-                step_by_step=[step.model_dump() for step in steps_eval],
+                step_by_step=steps_dump,
                 tutor_hint=tutor_hint,
                 session_mode=session_mode or "practice",
                 session_id=session_id or "",
@@ -212,17 +233,20 @@ async def validate_stream(
                 input_device=input_device or "unknown",
                 attempt_number=int(attempt_number or 1),
                 parent_submission_id=parent_submission_id or "",
+                session_question_index=int(session_question_index or 0),
             )
-            yield _format_sse(
-                "part3_verdict",
-                {
-                    "submission_id": sub_id,
-                    "final_answer_correct": is_correct,
-                    "overall_feedback": summary,
-                    "reference_solution_latex": ref_ans,
-                    "targeted_hint": tutor_hint,
-                },
-            )
+            total_marks = max(1, int(marks or 3))
+            marks_earned = compute_marks_earned(total_marks, is_correct, steps_dump)
+            verdict = {
+                "submission_id": sub_id,
+                "final_answer_correct": is_correct,
+                "overall_feedback": summary,
+                "reference_solution_latex": "" if test_mode else ref_ans,
+                "targeted_hint": "" if test_mode else tutor_hint,
+                "marks": total_marks,
+                "marks_earned": marks_earned,
+            }
+            yield _format_sse("part3_verdict", verdict)
 
         except Exception as exc:
             yield _format_sse("error", {"message": str(exc)})
@@ -232,6 +256,225 @@ async def validate_stream(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post("/test-submit")
+async def submit_test_attempt(
+    image: UploadFile = File(...),
+    curriculum: str = Form("VCE"),
+    ground_truth_latex: Optional[str] = Form(None),
+    ground_truth_problem: Optional[str] = Form(None),
+    topic: Optional[str] = Form("Differentiation"),
+    track: Optional[str] = Form("METHODS"),
+    marks: Optional[int] = Form(3),
+    question_text: Optional[str] = Form(""),
+    session_mode: Optional[str] = Form("sac"),
+    session_id: Optional[str] = Form(""),
+    session_title: Optional[str] = Form(""),
+    exam_type: Optional[str] = Form("Exam 1 (Tech-Free)"),
+    difficulty: Optional[str] = Form("Medium"),
+    time_spent_sec: Optional[int] = Form(0),
+    stroke_count: Optional[int] = Form(0),
+    undo_count: Optional[int] = Form(0),
+    erase_count: Optional[int] = Form(0),
+    input_device: Optional[str] = Form("unknown"),
+    session_question_index: Optional[int] = Form(0),
+    attempt_number: Optional[int] = Form(1),
+):
+    """Save a SAC/Mock attempt without evaluating it yet. Reattempts replace it."""
+    raw_bytes = await image.read()
+    if not _has_handwritten_ink(raw_bytes):
+        raise HTTPException(status_code=400, detail="Sheet is empty — write your solution before submitting.")
+    if not (session_id or "").strip():
+        raise HTTPException(status_code=400, detail="Missing test session id.")
+    idx = max(0, int(session_question_index or 0))
+    delete_pending_for_question(session_id, idx)
+    sub_id = save_submission(
+        raw_image_bytes=raw_bytes,
+        board=curriculum,
+        topic=(topic or "Differentiation"),
+        track=(track or "METHODS"),
+        marks=int(marks or 3),
+        question_text=(question_text or ""),
+        question_latex=(ground_truth_problem or ""),
+        problem_type="PENDING",
+        student_steps=[],
+        final_answer_latex="",
+        reference_solution_latex=(ground_truth_latex or ""),
+        final_answer_correct=False,
+        step_by_step=[],
+        tutor_hint="",
+        session_mode=(session_mode or "sac"),
+        session_id=session_id,
+        session_title=session_title or "",
+        exam_type=exam_type or "Exam 1 (Tech-Free)",
+        difficulty=difficulty or "Medium",
+        sub_skill="",
+        time_spent_sec=int(time_spent_sec or 0),
+        stroke_count=int(stroke_count or 0),
+        undo_count=int(undo_count or 0),
+        erase_count=int(erase_count or 0),
+        input_device=input_device or "unknown",
+        attempt_number=int(attempt_number or 1),
+        parent_submission_id="",
+        raw_meta={
+            "ground_truth_latex": ground_truth_latex or "",
+            "ground_truth_problem": ground_truth_problem or "",
+        },
+        evaluation_pending=True,
+        session_question_index=idx,
+    )
+    return {
+        "submission_id": sub_id,
+        "status": "pending",
+        "image_url": f"/static/submissions/{sub_id}.jpg",
+        "session_question_index": idx,
+    }
+
+
+@router.post("/finish-test")
+async def finish_test(session_id: str = Form(...)):
+    """Evaluate every pending SAC/Mock attempt once the student clicks Finished."""
+    pending = list_pending_submissions(session_id)
+    if not pending:
+        # Finishing a test with no attempted questions is valid: the client
+        # renders the results sheet with every problem marked unattempted.
+        return {
+            "session_id": session_id,
+            "total": 0,
+            "correct": 0,
+            "marks": 0,
+            "marks_earned": 0,
+            "items": [],
+        }
+
+    results = []
+    total_marks = 0
+    earned_marks = 0
+    correct_count = 0
+
+    for row in pending:
+        img_path = history_db.SUBMISSIONS_DIR / f"{row['id']}.jpg"
+        image_url = row.get("image_url") or f"/static/submissions/{row['id']}.jpg"
+        if not img_path.exists():
+            results.append({
+                "submission_id": row["id"],
+                "session_question_index": row.get("session_question_index", 0),
+                "question_text": row.get("question_text", ""),
+                "image_url": image_url,
+                "final_answer_correct": False,
+                "overall_feedback": "Saved image missing — could not evaluate this answer.",
+                "marks": int(row.get("marks") or 0),
+                "marks_earned": 0,
+                "error_code": "MISSING_IMAGE",
+                "evaluated": False,
+                "error": "Saved image missing",
+            })
+            continue
+        raw_bytes = img_path.read_bytes()
+        topic = row.get("topic") or "Differentiation"
+        question_text = row.get("question_text") or ""
+        gt_ans = (row.get("reference_solution_latex") or "").strip()
+        gt_prob = (row.get("question_latex") or "").strip()
+        try:
+            b64_img = await asyncio.to_thread(optimize_image_for_vlm, raw_bytes)
+            ocr_raw = await run_vision_prompt(
+                system_prompt=OCR_PROMPT,
+                user_text=(
+                    f"Known problem: {gt_prob}. Transcribe ONLY the student's handwritten steps and final answer."
+                    if gt_prob
+                    else "Transcribe the problem and each handwritten line."
+                ),
+                b64_image=b64_img,
+                max_tokens=600,
+            )
+            student_steps = extract_all_tags(ocr_raw, "step")
+            final_answer = extract_tag(ocr_raw, "final")
+            if not final_answer and student_steps:
+                final_answer = student_steps[-1]
+            elif final_answer and student_steps and not _same_expr_text(student_steps[-1], final_answer):
+                student_steps.append(final_answer)
+            problem_type = extract_tag(ocr_raw, "type", "SIMPLIFICATION").upper()
+            unsolved_problem = gt_prob or extract_tag(ocr_raw, "problem")
+            steps_eval = evaluate_steps(
+                steps=student_steps,
+                problem_type=problem_type,
+                problem_latex=unsolved_problem,
+            )
+            sympy_ref = solve_reference_latex(unsolved_problem, problem_type)
+            verified_ref = (gt_ans if gt_ans else "") or sympy_ref or ""
+            is_correct, _summary = check_final(
+                student_latex=final_answer,
+                target_latex=verified_ref,
+                curriculum=(row.get("board") or "VCE"),
+                topic=topic,
+            )
+            detected_sub_skill = ""
+            if diff_topic.TOPIC_FILTER_RE.search(topic or ""):
+                detected_sub_skill = diff_topic.classify(
+                    question_text, unsolved_problem, verified_ref
+                ).rule_composition
+            updated = finalize_submission(
+                row["id"],
+                question_latex=unsolved_problem,
+                problem_type=problem_type,
+                student_steps=student_steps,
+                final_answer_latex=final_answer,
+                reference_solution_latex=verified_ref,
+                final_answer_correct=is_correct,
+                step_by_step=[step.model_dump() for step in steps_eval],
+                tutor_hint="",
+                sub_skill=detected_sub_skill,
+            ) or {}
+            marks = int(updated.get("marks") or row.get("marks") or 0)
+            earned = int(updated.get("marks_earned") or 0)
+            total_marks += marks
+            earned_marks += earned
+            if is_correct:
+                correct_count += 1
+            results.append({
+                "submission_id": row["id"],
+                "session_question_index": int(row.get("session_question_index") or 0),
+                "question_text": question_text,
+                "question_latex": unsolved_problem,
+                "image_url": image_url,
+                "final_answer_latex": final_answer,
+                "final_answer_correct": bool(is_correct),
+                "overall_feedback": (
+                    "Correct — your final answer is mathematically exact."
+                    if is_correct
+                    else "Needs review — your final answer does not match the expected answer."
+                ),
+                "marks": marks,
+                "marks_earned": earned,
+                "error_code": updated.get("error_code", "NONE"),
+                "step_by_step": json.loads(updated.get("step_by_step_json") or "[]"),
+                "evaluated": True,
+            })
+        except Exception as exc:
+            results.append({
+                "submission_id": row["id"],
+                "session_question_index": int(row.get("session_question_index") or 0),
+                "question_text": question_text,
+                "question_latex": gt_prob,
+                "image_url": image_url,
+                "final_answer_correct": False,
+                "overall_feedback": f"Evaluation failed: {exc}",
+                "marks": int(row.get("marks") or 0),
+                "marks_earned": 0,
+                "error_code": "EVALUATION_ERROR",
+                "evaluated": False,
+                "error": str(exc),
+            })
+
+    return {
+        "session_id": session_id,
+        "total": len(results),
+        "correct": correct_count,
+        "marks": total_marks,
+        "marks_earned": earned_marks,
+        "items": results,
+    }
 
 
 @router.post("/worked-solution", response_model=WorkedSolutionResponse)
