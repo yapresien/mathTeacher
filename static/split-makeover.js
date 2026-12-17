@@ -417,6 +417,10 @@
     if (!open) {
       if (scopeDrawer) scopeDrawer.hidden = true;
       if (optionsBtn) optionsBtn.setAttribute("aria-expanded", "false");
+      // Desktop keeps the topbar visible, so put the scope selects back
+      // there when the options drawer closes. Tablets keep them in the
+      // drawer because their topbar is hidden.
+      if (!document.body.classList.contains("mm-tablet")) restoreScopeSelects();
       return;
     }
     const drawer = ensureScopeDrawer();

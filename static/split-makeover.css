@@ -136,14 +136,6 @@ body.mm-left-collapsed {
   border-left-color: #0284c7;
 }
 
-/* Desktop keeps the topbar scope selects, so the rail options button is
-   redundant there. */
-@media (min-width: 1101px) {
-  #mmVerticalRail .mm-rail-action[data-action="options"] {
-    display: none;
-  }
-}
-
 /* Unified docked left pane */
 #mmSplitLeftPane {
   position: fixed;
