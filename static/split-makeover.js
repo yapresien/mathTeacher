@@ -67,6 +67,14 @@
   });
 
   function switchView(viewName, allowToggleClose) {
+    if (
+      viewName !== "problem" &&
+      typeof window.__wbIsExamMode === "function" &&
+      window.__wbIsExamMode()
+    ) {
+      viewName = "problem";
+      allowToggleClose = false;
+    }
     setScopeDrawerOpen(false);
     if (
       allowToggleClose &&

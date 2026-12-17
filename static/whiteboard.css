@@ -1048,3 +1048,157 @@ body.mm-session-exam #vcaaStepsPanel {
   justify-content: center;
   font-size: 0.75rem;
 }
+
+/* ---------- Test-mode preparation banner + question list ---------- */
+#sessionPrepBanner {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2200;
+  padding: 9px 16px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #0f172a;
+  color: #f8fafc;
+  font-size: 0.86rem;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25);
+  pointer-events: none;
+}
+#sessionPrepBanner[hidden] { display: none; }
+
+#sessionQuestionBadges {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 14px;
+}
+.session-q-card {
+  display: block;
+  padding: 10px 12px;
+  border: 1.5px solid #d6d3cb;
+  border-radius: 10px;
+  background: #f8f5ee;
+  color: #1e293b;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.session-q-card:hover { border-color: #94a3b8; }
+.session-q-card.active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+}
+.session-q-card .step-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.session-q-card .step-num { font-size: 0.82rem; font-weight: 800; }
+.session-q-pill {
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 0.7rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.session-q-card.state-full .session-q-pill { background: #dcfce7; color: #166534; }
+.session-q-card.state-partial .session-q-pill { background: #fef9c3; color: #854d0e; }
+.session-q-card.state-wrong .session-q-pill { background: #fee2e2; color: #991b1b; }
+.session-q-preview {
+  color: #475569;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  white-space: normal;
+}
+.session-q-preview.hidden { display: none; }
+
+/* Keep the whole problem + question list in the single left-pane scroll. */
+#mmSplitLeftPane #generatedQuestionBox {
+  max-height: none !important;
+  overflow: visible !important;
+}
+
+/* ---------- Active Test Mode (SAC / Mock Exam) chrome ---------- */
+/* Test options are chosen on the Dashboard: inside a test only the timer,
+   Finish Test, sheet tabs and the question list remain. */
+body.mm-session-exam,
+body.mm-session-exam.mm-left-collapsed {
+  --mm-top: 0px;
+  --mm-rail: 0px;
+  --mm-offset: min(var(--mm-pane), 100vw);
+}
+body.mm-session-exam .topbar,
+body.mm-session-exam #mmScopeDrawer,
+body.mm-session-exam #mmVerticalRail,
+body.mm-session-exam #leftHistoryPane,
+body.mm-session-exam #lhpEdgeTab,
+body.mm-session-exam #resultsPanel,
+body.mm-session-exam #mmView-results,
+body.mm-session-exam #mmView-hints,
+body.mm-session-exam #mmView-solution,
+body.mm-session-exam #rightPane,
+body.mm-session-exam #hintPane,
+body.mm-session-exam #solutionPane,
+body.mm-session-exam .mm-inline-links,
+body.mm-session-exam #getNextHintBtn,
+body.mm-session-exam #showWorkedSolutionBtn,
+body.mm-session-exam #sessionModeLabel,
+body.mm-session-exam #sessionProgress,
+body.mm-session-exam #sessionQuestionSelect,
+body.mm-session-exam #sessionReattemptBtn,
+body.mm-session-exam #sheetModeNote,
+body.mm-session-exam #resumeBanner,
+body.mm-session-exam #mmSplitLeftPane .mm-collapse-link {
+  display: none !important;
+}
+body.mm-session-exam #mmSplitLeftPane {
+  left: 0 !important;
+  transform: none !important;
+}
+body.mm-session-exam #sheetTabs {
+  margin-left: calc(var(--mm-offset) + 12px) !important;
+}
+body.mm-session-exam #sideToolbar {
+  top: 64px !important;
+}
+body.mm-session-exam .session-status {
+  min-height: 36px;
+  padding: 4px 10px;
+  gap: 10px;
+}
+body.mm-session-exam .session-timer {
+  padding-left: 0;
+  border-left: 0;
+  font-size: 0.94rem;
+  font-weight: 800;
+}
+body.mm-session-exam .session-action.finish {
+  min-height: 32px;
+  padding: 5px 12px;
+  font-size: 0.76rem;
+}
+@media (max-width: 1100px) {
+  body.mm-session-exam,
+  body.mm-session-exam.mm-left-collapsed {
+    --mm-rail: 0px;
+    --mm-pane: 42vw;
+    --mm-offset: min(380px, 42vw);
+  }
+  body.mm-session-exam #mmSplitLeftPane {
+    left: 0 !important;
+    width: min(380px, 42vw) !important;
+    transform: none !important;
+  }
+  body.mm-session-exam #sheetScroll {
+    margin-left: var(--mm-offset) !important;
+  }
+  body.mm-session-exam #sheetTabs {
+    margin-left: calc(var(--mm-offset) + 10px) !important;
+  }
+}

@@ -125,6 +125,9 @@
     if (left <= 0 && !series.expired) {
       series.expired = true;
       stopTimer();
+      // The test has timed out: release the cached question set so a later
+      // test session is allowed to generate a fresh set.
+      clearActiveTestCache();
       toast("Time is up — click Finish Test to evaluate your saved answers.");
     }
     render();
@@ -181,6 +184,11 @@
     if (!slot) return Promise.reject(new Error("Question slot missing"));
     if (slot.data) return Promise.resolve(slot.data);
     if (slot.promise) return slot.promise;
+    if (s.cachedOnly) {
+      // Restored test sessions are frozen: never call /generate-question for
+      // a slot that is missing; the cached bank is the source of truth.
+      return Promise.reject(new Error("This question is not cached for the active test."));
+    }
 
     slot.status = "generating";
     slot.error = null;
@@ -202,6 +210,10 @@
           slot.data = q;
           slot.status = "ready";
           slot.error = null;
+          if (series === s) {
+            saveActiveSeriesSnapshot();
+            maybeMarkPrepared(s);
+          }
           if (series === s && s.displayedIndex === null) {
             const currentSlot = s.questions[s.currentIndex];
             if (
@@ -220,6 +232,10 @@
       }
       slot.status = "error";
       slot.error = (lastErr && lastErr.message) || "Question generation failed";
+      if (series === s) {
+        saveActiveSeriesSnapshot();
+        maybeMarkPrepared(s);
+      }
       if (series === s && s.displayedIndex === null) {
         const currentSlot = s.questions[s.currentIndex];
         if (currentSlot && currentSlot.status === "error") {
@@ -269,7 +285,7 @@
     if (!slot || !slot.data) return null;
 
     const cfg = configFor(s.mode);
-    if (!s.startedAt && cfg.minutes > 0) {
+    if (!s.startedAt && cfg.minutes > 0 && s.prepared) {
       s.startedAt = Date.now();
       s.deadline = s.startedAt + cfg.minutes * 60000;
       startTimer();
@@ -283,6 +299,7 @@
     if (typeof window.__wbSetSheetSubmitted === "function") {
       window.__wbSetSheetSubmitted(false);
     }
+    saveActiveSeriesSnapshot();
     render();
     return slot.data;
   }
@@ -322,6 +339,9 @@
       deadline: 0,
       expired: false,
       finished: false,
+      cancelled: false,
+      prepared: false,
+      cachedOnly: false,
       evaluating: false,
       total: SERIES_LENGTH,
       id: "sess_" + Math.random().toString(36).slice(2, 10),
@@ -348,6 +368,7 @@
         " questions for " + selectedLabel("topicSelect", s.topic) + " (" + s.track + ")."
       );
     }
+    saveActiveSeriesSnapshot();
     s.generationPromise = pregenerateSeries(s);
     return s;
   }
@@ -376,11 +397,439 @@
     return label;
   }
 
+
+  function slotGradeState(slot) {
+    const o = slot && slot.outcome;
+    if (!o) {
+      if (slot && slot.status === "correct") return "full";
+      if (slot && slot.status === "incorrect") return "wrong";
+      return "pending";
+    }
+    const maxM = o.marks != null ? Number(o.marks) : null;
+    const earnedM = o.marks_earned != null ? Number(o.marks_earned) : null;
+    if (maxM !== null && maxM > 0 && earnedM !== null) {
+      if (earnedM >= maxM) return "full";
+      if (earnedM > 0) return "partial";
+      return "wrong";
+    }
+    return o.final_answer_correct ? "full" : "wrong";
+  }
+
+  function renderPrepAndProblemBadges(s, readyCount) {
+    let banner = el("sessionPrepBanner");
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "sessionPrepBanner";
+      banner.setAttribute("role", "status");
+      banner.setAttribute("aria-live", "polite");
+      document.body.appendChild(banner);
+    }
+    const stillGenerating = !!(
+      s &&
+      !s.finished &&
+      !s.prepared &&
+      s.questions.some(function (slot) {
+        return slot.status === "generating";
+      })
+    );
+    banner.hidden = !stillGenerating;
+    if (stillGenerating) {
+      banner.textContent =
+        "Test preparation is in progress… (" + readyCount + " / " + s.total + ")";
+    }
+
+    const qBox = el("generatedQuestionBox");
+    if (!qBox) return;
+    let bar = el("sessionQuestionBadges");
+    if (!bar) {
+      bar = document.createElement("nav");
+      bar.id = "sessionQuestionBadges";
+      bar.setAttribute("aria-label", "Worksheet questions");
+      qBox.insertBefore(bar, qBox.firstChild);
+    }
+    if (!s) {
+      bar.hidden = true;
+      bar.innerHTML = "";
+      bar.dataset.renderSig = "";
+      return;
+    }
+    bar.hidden = false;
+
+    // The timer re-renders every second; only rebuild the question cards when
+    // something visible in the list actually changes (and never lose scroll).
+    const sig = JSON.stringify([
+      s.id,
+      s.finished,
+      s.currentIndex,
+      s.displayedIndex,
+      s.questions.map(function (slot) {
+        return [
+          slot.index,
+          slot.status,
+          slot.error || "",
+          slot.data ? questionSignature(slot.data) : "",
+          slot.data && slot.data.marks,
+          slotGradeState(slot),
+          slot.outcome && slot.outcome.marks_earned,
+        ];
+      }),
+    ]);
+    if (bar.dataset.renderSig === sig) return;
+    bar.dataset.renderSig = sig;
+    bar.innerHTML = "";
+
+    s.questions.forEach(function (slot) {
+      const gradeState = slotGradeState(slot);
+      const isActive = slot.index === s.currentIndex;
+
+      const card = document.createElement("a");
+      card.href = "#q-" + (slot.index + 1);
+      card.className =
+        "step-row session-q-card" +
+        (isActive ? " active" : "") +
+        (gradeState !== "pending" ? " state-" + gradeState : "");
+      card.setAttribute("aria-current", isActive ? "true" : "false");
+
+      const top = document.createElement("div");
+      top.className = "step-top";
+
+      const numLabel = document.createElement("span");
+      numLabel.className = "step-num";
+      numLabel.textContent = "Question " + (slot.index + 1);
+
+      const pill = document.createElement("span");
+      pill.className = "badge session-q-pill";
+      const o = slot.outcome;
+      if (gradeState === "full") {
+        pill.textContent =
+          o && o.marks != null
+            ? "✓ " + Number(o.marks_earned || 0) + "/" + Number(o.marks)
+            : "✓ Full";
+      } else if (gradeState === "partial") {
+        pill.textContent =
+          o && o.marks != null
+            ? Number(o.marks_earned || 0) + "/" + Number(o.marks)
+            : "Partial";
+      } else if (gradeState === "wrong") {
+        pill.textContent =
+          o && o.marks != null
+            ? "✕ " + Number(o.marks_earned || 0) + "/" + Number(o.marks)
+            : "✕ Wrong";
+      } else if (slot.status === "pending") {
+        pill.textContent = "Saved";
+      } else if (slot.status === "generating") {
+        pill.textContent = "Preparing…";
+      } else if (slot.status === "error") {
+        pill.textContent = "⚠ Retry";
+      } else {
+        pill.textContent = slot.data && slot.data.marks ? slot.data.marks + "m" : "Ready";
+      }
+
+      top.appendChild(numLabel);
+      top.appendChild(pill);
+      card.appendChild(top);
+
+      const preview = document.createElement("div");
+      preview.className = "session-q-preview";
+      if (slot.data && slot.data.question_text) {
+        if (window.renderMixedText) {
+          window.renderMixedText(preview, slot.data.question_text);
+        } else {
+          preview.textContent = slot.data.question_text;
+        }
+      } else if (slot.status === "generating") {
+        preview.textContent = "Generating question…";
+      } else if (slot.status === "error") {
+        preview.textContent = slot.error || "Could not generate question.";
+      }
+      card.appendChild(preview);
+
+      card.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        if (typeof window.__wbSessionGoToQuestion === "function") {
+          window.__wbSessionGoToQuestion(slot.index);
+        }
+      });
+
+      bar.appendChild(card);
+    });
+  }
+
+  window.__wbSessionCurrentSlot = function () {
+    return series ? series.questions[series.currentIndex] || null : null;
+  };
+
+
+  const SERIES_SNAPSHOT_KEY = "mm_active_test_series_v1";
+
+  function clearActiveTestCache() {
+    try {
+      localStorage.removeItem(SERIES_SNAPSHOT_KEY);
+    } catch (_) {}
+  }
+
+  function saveActiveSeriesSnapshot() {
+    if (!series || !isTestMode(series.mode)) return;
+    // A finished, timed-out, or admin-cancelled test releases its cached
+    // question bank. Never write it back on pagehide/visibilitychange.
+    if (series.finished || series.expired || series.cancelled) return;
+    try {
+      const payload = {
+        v: 2,
+        id: series.id,
+        title: series.title,
+        key: series.key,
+        mode: series.mode,
+        topic: series.topic,
+        track: series.track,
+        examType: series.examType,
+        targetSkill: series.targetSkill || "",
+        currentIndex: series.currentIndex,
+        displayedIndex: series.displayedIndex,
+        startedAt: series.startedAt,
+        deadline: series.deadline,
+        expired: false,
+        finished: false,
+        prepared: !!series.prepared,
+        total: series.total,
+        questions: series.questions.map(function (slot) {
+          return {
+            index: slot.index,
+            data: slot.data || null,
+            status: slot.data
+              ? (slot.status === "generating" ? "ready" : slot.status)
+              : (slot.status === "error" ? "error" : "generating"),
+            error: slot.error || null,
+            submission: slot.submission || null,
+            outcome: slot.outcome || null,
+            attempts: slot.attempts || 0,
+            reattempting: !!slot.reattempting,
+          };
+        }),
+      };
+      localStorage.setItem(SERIES_SNAPSHOT_KEY, JSON.stringify(payload));
+    } catch (_) {}
+  }
+
+  function readActiveSnapshot() {
+    try {
+      const raw = localStorage.getItem(SERIES_SNAPSHOT_KEY);
+      if (!raw) return null;
+      const snap = JSON.parse(raw);
+      if (!snap || typeof snap !== "object") return null;
+      if (
+        !snap.id ||
+        !isTestMode(snap.mode) ||
+        snap.finished ||
+        snap.expired ||
+        snap.cancelled ||
+        !Array.isArray(snap.questions) ||
+        snap.questions.length === 0
+      ) {
+        // Released tests (finished / timed out / cancelled) must not keep
+        // serving a stale cached bank.
+        if (snap && (snap.finished || snap.expired || snap.cancelled)) {
+          clearActiveTestCache();
+        }
+        return null;
+      }
+      return snap;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function snapshotMatchesFilters(snap) {
+    if (!snap) return false;
+    return !snap.key || snap.key === filtersKey();
+  }
+
+  function savedTestSeriesMatches() {
+    return snapshotMatchesFilters(readActiveSnapshot());
+  }
+
+  function questionPreparationSettled(s) {
+    return !!s && s.questions.every(function (slot) {
+      return !!slot.data || slot.status === "error";
+    });
+  }
+
+  function maybeMarkPrepared(s) {
+    if (!s || series !== s || s.prepared) return;
+    if (!questionPreparationSettled(s)) return;
+    s.prepared = true;
+    const cfg = configFor(s.mode);
+    if (!s.startedAt && cfg.minutes > 0) {
+      s.startedAt = Date.now();
+      s.deadline = s.startedAt + cfg.minutes * 60000;
+    }
+    if (s.deadline > 0 && !s.expired && !s.finished && !s.cancelled) {
+      startTimer();
+    }
+    saveActiveSeriesSnapshot();
+    render();
+  }
+
+  function applySnapshotToSelects(snap) {
+    if (!snap) return;
+    // Reloads of a test started from the in-page selector may not carry the
+    // mode/topic/track in the URL; use the cached series values when absent.
+    if (!bootParams.get("mode") && snap.mode && el("sessionModeSelect")) {
+      el("sessionModeSelect").value = snap.mode;
+    }
+    if (!bootParams.get("topic") && snap.topic && el("topicSelect")) {
+      el("topicSelect").value = snap.topic;
+    }
+    if (!bootParams.get("track") && snap.track && el("trackSelect")) {
+      el("trackSelect").value = snap.track;
+    }
+    if (!bootParams.get("exam_type") && snap.examType && el("examTypeSelect")) {
+      el("examTypeSelect").value = snap.examType;
+    }
+  }
+
+  function restoreActiveSeriesSnapshot() {
+    try {
+      const snap = readActiveSnapshot();
+      if (!snap) return false;
+      applySnapshotToSelects(snap);
+      if (!snapshotMatchesFilters(snap)) return false;
+
+      const allDataAlreadyCached = snap.questions.every(function (q) {
+        return !!(q && q.data);
+      });
+      const wasStarted = !!(
+        snap.prepared ||
+        Number(snap.startedAt) > 0 ||
+        allDataAlreadyCached
+      );
+
+      const restored = {
+        runId: 1,
+        key: snap.key || filtersKey(),
+        mode: snap.mode,
+        topic: snap.topic,
+        track: snap.track,
+        examType: snap.examType,
+        targetSkill: snap.targetSkill || "",
+        questions: snap.questions.map(function (q, idx) {
+          const hasData = !!(q && q.data);
+          let status = hasData ? (q.status || "ready") : "generating";
+          if (!hasData && q && q.status === "error") status = "error";
+          if (!hasData && wasStarted) status = "error";
+          return {
+            index: idx,
+            data: hasData ? q.data : null,
+            status: status,
+            error: q.error || null,
+            promise: null,
+            submission: q.submission || null,
+            outcome: q.outcome || null,
+            attempts: q.attempts || 0,
+            reattempting: !!q.reattempting,
+          };
+        }),
+        signatures: new Set(),
+        currentIndex: Math.max(0, Math.min(snap.questions.length - 1, Number(snap.currentIndex) || 0)),
+        displayedIndex: null,
+        startedAt: Number(snap.startedAt) || 0,
+        deadline: Number(snap.deadline) || 0,
+        expired: false,
+        finished: false,
+        cancelled: false,
+        prepared: wasStarted,
+        cachedOnly: wasStarted,
+        evaluating: false,
+        total: Number(snap.total) || snap.questions.length,
+        id: snap.id,
+        title: snap.title || "",
+      };
+      restored.questions.forEach(function (slot) {
+        if (slot.data) restored.signatures.add(questionSignature(slot.data));
+      });
+
+      series = restored;
+      window.__wbSessionId = restored.id;
+      window.__wbSessionTitle = restored.title;
+      applyModeLocks();
+
+      let targetSlot = restored.questions[restored.currentIndex];
+      if (!targetSlot || !targetSlot.data) {
+        targetSlot = restored.questions.find(function (slot) { return !!slot.data; });
+      }
+      if (targetSlot && targetSlot.data) {
+        displayQuestion(restored, targetSlot.index);
+      }
+
+      if (wasStarted) {
+        // Active test: questions are frozen/cached. NEVER call
+        // /generate-question again, including after a reload or crash.
+        if (!restored.deadline) {
+          const cfg = configFor(restored.mode);
+          restored.startedAt = Date.now();
+          restored.deadline = restored.startedAt + cfg.minutes * 60000;
+          saveActiveSeriesSnapshot();
+        }
+        startTimer();
+      } else if (restored.questions.some(function (slot) { return !slot.data; })) {
+        // Test preparation was interrupted before the test clock started;
+        // reuse already-cached questions and only fetch missing slots.
+        restored.generationPromise = pregenerateSeries(restored);
+      }
+      render();
+      if (wasStarted) {
+        toast("Resumed active " + configFor(restored.mode).label + " at Q" + (restored.currentIndex + 1) + ".");
+      } else {
+        toast("Resumed test preparation — cached questions were kept.");
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function cancelActiveTestSeries(reason) {
+    if (!series || !isTestMode(series.mode)) return false;
+    if (series.finished || series.expired || series.cancelled) return false;
+    series.cancelled = true;
+    stopTimer();
+    clearActiveTestCache();
+    render();
+    toast(reason || "Test cancelled by administrator.");
+    return true;
+  }
+
+  window.__wbRestoreActiveTestSeries = restoreActiveSeriesSnapshot;
+  window.__wbCancelActiveTestSeries = function (reason) {
+    return cancelActiveTestSeries(reason || "Test cancelled by administrator.");
+  };
+  window.addEventListener("storage", function (ev) {
+    if (ev.key !== SERIES_SNAPSHOT_KEY) return;
+    if (!ev.newValue) {
+      // Cache removed in another tab (timeout / finish / admin cancellation).
+      cancelActiveTestSeries("Test cancelled — the cached test was released.");
+      return;
+    }
+    try {
+      const snap = JSON.parse(ev.newValue);
+      if (snap && snap.cancelled) {
+        cancelActiveTestSeries("Test cancelled by administrator.");
+      }
+    } catch (_) {}
+  });
+  window.addEventListener("mm:test-cancelled", function (ev) {
+    const detail = (ev && ev.detail) || {};
+    if (!detail.sessionId || !series || detail.sessionId === series.id) {
+      cancelActiveTestSeries(detail.reason || "Test cancelled by administrator.");
+    }
+  });
+
   function render() {
     const wrap = el("sessionStatus");
     if (!wrap) return;
     if (!series) {
       wrap.hidden = true;
+      renderPrepAndProblemBadges(null, 0);
       return;
     }
     wrap.hidden = false;
@@ -393,11 +842,16 @@
     const reattemptBtn = el("sessionReattemptBtn");
     const finishBtn = el("sessionFinishBtn");
 
-    if (modeEl) modeEl.textContent = cfg.label;
+    const exam = isTestMode(series.mode);
+    if (modeEl) {
+      modeEl.textContent = cfg.label;
+      modeEl.hidden = exam;
+    }
 
     const readyCount = series.questions.filter(function (slot) {
       return !!slot.data;
     }).length;
+    renderPrepAndProblemBadges(series, readyCount);
     const savedCount = series.questions.filter(function (slot) {
       return slot.status === "pending" ||
         slot.status === "evaluated" ||
@@ -415,20 +869,28 @@
     } else {
       progress = "Question " + (series.currentIndex + 1) + " / " + series.total;
     }
-    if (progressEl) progressEl.textContent = progress;
+    if (progressEl) {
+      progressEl.textContent = progress;
+      progressEl.hidden = exam;
+    }
 
     if (selectEl) {
-      selectEl.hidden = false;
-      selectEl.innerHTML = "";
-      series.questions.forEach(function (slot) {
-        const opt = document.createElement("option");
-        opt.value = String(slot.index);
-        opt.textContent = questionOptionLabel(slot, series);
-        if (slot.index === series.currentIndex) opt.selected = true;
-        selectEl.appendChild(opt);
-      });
-      selectEl.value = String(series.currentIndex);
-      selectEl.disabled = series.evaluating || series.finished;
+      if (exam) {
+        selectEl.hidden = true;
+        selectEl.innerHTML = "";
+      } else {
+        selectEl.hidden = false;
+        selectEl.innerHTML = "";
+        series.questions.forEach(function (slot) {
+          const opt = document.createElement("option");
+          opt.value = String(slot.index);
+          opt.textContent = questionOptionLabel(slot, series);
+          if (slot.index === series.currentIndex) opt.selected = true;
+          selectEl.appendChild(opt);
+        });
+        selectEl.value = String(series.currentIndex);
+        selectEl.disabled = series.evaluating || series.finished;
+      }
     }
 
     if (timerEl) {
@@ -456,19 +918,21 @@
     }
 
     if (reattemptBtn) {
-      const show = isTestMode(series.mode) && !series.finished && series.displayedIndex !== null;
-      reattemptBtn.hidden = !show;
-      reattemptBtn.disabled = series.evaluating;
-      reattemptBtn.textContent = "↻ Reattempt Q" + (series.currentIndex + 1);
+      // Test-mode answers stay editable in their own workspace; there is no
+      // need for a separate per-question reattempt action.
+      reattemptBtn.hidden = true;
+      reattemptBtn.disabled = true;
     }
 
     if (finishBtn) {
       const show = isTestMode(series.mode);
       finishBtn.hidden = !show;
-      finishBtn.disabled = series.evaluating;
+      finishBtn.disabled = series.evaluating || (!series.prepared && !series.finished);
       finishBtn.textContent = series.finished
         ? "Results"
-        : (series.evaluating ? "Evaluating…" : "Finish Test");
+        : (series.evaluating
+            ? "Evaluating…"
+            : (!series.prepared ? "Caching questions…" : "Finish Test"));
     }
   }
 
@@ -566,6 +1030,8 @@
     // Leaving a question with unsubmitted ink autosaves it first, matching
     // the Next Question flow and protecting test answers from being lost.
     if (
+      !isTestMode(s.mode) &&
+      !document.body.classList.contains("mm-session-exam") &&
       s.displayedIndex !== null &&
       typeof window.__wbAutoSubmitIfInk === "function"
     ) {
@@ -607,6 +1073,7 @@
     slot.status = "pending";
     slot.reattempting = false;
     slot.attempts = (slot.attempts || 0) + 1;
+    saveActiveSeriesSnapshot();
     render();
   };
 
@@ -617,6 +1084,7 @@
     slot.outcome = payload || {};
     slot.status = payload && payload.final_answer_correct ? "correct" : "incorrect";
     slot.reattempting = false;
+    saveActiveSeriesSnapshot();
     render();
   };
 
@@ -840,27 +1308,88 @@
     overlay.hidden = false;
   }
 
+  async function submitAllTestWorkspaces(s) {
+    if (typeof window.__wbFlushWorkspace === "function") {
+      window.__wbFlushWorkspace();
+    }
+    let submitted = 0;
+    for (let i = 0; i < s.questions.length; i++) {
+      const slot = s.questions[i];
+      if (!slot.data) continue;
+      let blob = null;
+      try {
+        blob = typeof window.__wbCaptureQuestionMain === "function"
+          ? await window.__wbCaptureQuestionMain(slot.data, 0.8)
+          : null;
+      } catch (_) {
+        blob = null;
+      }
+      if (!blob) continue;
+
+      const q = slot.data;
+      const fd = new FormData();
+      fd.append("image", blob, "q" + (i + 1) + ".jpg");
+      fd.append("curriculum", "VCE");
+      fd.append("topic", q.topic || s.topic || "differentiation");
+      fd.append("track", q.track || s.track || "METHODS");
+      fd.append("marks", String(q.marks || 3));
+      fd.append("question_text", q.question_text || "");
+      fd.append("ground_truth_problem", q.question_latex || "");
+      fd.append("ground_truth_latex", q.exact_answer_latex || "");
+      fd.append("session_mode", s.mode);
+      fd.append("session_id", s.id);
+      fd.append("session_title", s.title || "");
+      fd.append("exam_type", q.exam_type || s.examType || "Exam 1 (Tech-Free)");
+      if (q.difficulty) fd.append("difficulty", q.difficulty);
+      fd.append("session_question_index", String(i));
+
+      const res = await nativeFetch("/test-submit", { method: "POST", body: fd });
+      if (!res.ok) {
+        let msg = "Could not save answer (" + res.status + ")";
+        try {
+          const errData = await res.json();
+          if (errData && errData.detail && typeof errData.detail === "string") {
+            msg = errData.detail;
+          }
+        } catch (_) {}
+        throw new Error("Question " + (i + 1) + ": " + msg);
+      }
+      const data = await res.json().catch(function () { return {}; });
+      slot.submission = {
+        submission_id: data.submission_id,
+        image_url: data.image_url,
+        status: "pending",
+      };
+      submitted += 1;
+    }
+    return submitted;
+  }
+
   async function finishTest() {
     const s = series;
     if (!s || !isTestMode(s.mode)) return;
+    if (s.cancelled) {
+      toast("This test was cancelled.");
+      return;
+    }
     if (s.finished) {
       showFinishResults(s);
       return;
     }
     if (s.evaluating) return;
+    if (!s.prepared) {
+      toast("Still caching all questions — please wait a moment.");
+      return;
+    }
 
     s.evaluating = true;
     render();
     try {
-      if (typeof window.__wbAutoSubmitIfInk === "function") {
-        const saved = await window.__wbAutoSubmitIfInk();
-        if (!saved) {
-          s.evaluating = false;
-          render();
-          toast("Could not save your current answer — check the error on the sheet and try Finish Test again.");
-          return;
-        }
-      }
+      // No per-question submission happens while navigating. At Finish Test
+      // every question's saved Main-sheet workspace is uploaded once, then
+      // the server evaluates the whole test.
+      await submitAllTestWorkspaces(s);
+      if (series !== s) return;
 
       const fd = new FormData();
       fd.append("session_id", s.id);
@@ -901,16 +1430,21 @@
         }
       });
 
+      // Test submitted/finished: release the cached question set.
+      clearActiveTestCache();
       applyModeLocks();
       render();
       showFinishResults(s);
       toast("Test evaluated — each problem was assessed individually.");
     } catch (err) {
       s.evaluating = false;
+      saveActiveSeriesSnapshot();
       render();
       toast("Could not finish test: " + err.message);
     }
   }
+
+  window.__wbFinishTest = finishTest;
 
   function applyUrlParams() {
     const topic = bootParams.get("topic");
@@ -929,6 +1463,8 @@
       if (!node) return;
       node.addEventListener("change", function () {
         if (series) {
+          startSeries(true);
+        } else if (id === "sessionModeSelect" && isTestMode(currentMode())) {
           startSeries(true);
         } else {
           applyModeLocks();
@@ -989,9 +1525,16 @@
     // series begins when the student clicks Next Question. Dashboard entries
     // (auto=1 / test=1) start pre-generating all 10 questions immediately.
     if (bootParams.get("auto") === "1" || bootParams.get("test") === "1") {
-      const mode = currentMode();
-      startSeries(true);
+      const snap = readActiveSnapshot();
+      if (snap) applySnapshotToSelects(snap);
+      const resumed = savedTestSeriesMatches() && restoreActiveSeriesSnapshot();
+      if (!resumed) startSeries(true);
     } else {
+      // Plain /whiteboard reload: if an active test snapshot exists (e.g. the
+      // test was started from the in-page mode selector), keep showing it.
+      if (savedTestSeriesMatches() && restoreActiveSeriesSnapshot()) {
+        return;
+      }
       applyModeLocks();
       render();
     }
@@ -1001,5 +1544,29 @@
     document.addEventListener("DOMContentLoaded", wire);
   } else {
     wire();
+  }
+
+  window.addEventListener("pagehide", saveActiveSeriesSnapshot);
+  window.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") saveActiveSeriesSnapshot();
+  });
+  function restoreTestOnLoad() {
+    if (series) return;
+    const snap = readActiveSnapshot();
+    if (!snap) return;
+    // Only auto-resume on general page loads (not when boot params explicitly
+    // target a different mode/topic/track).
+    const explicitMismatch =
+      (bootParams.get("mode") && bootParams.get("mode").toLowerCase() !== snap.mode) ||
+      (bootParams.get("topic") && bootParams.get("topic") !== snap.topic) ||
+      (bootParams.get("track") && bootParams.get("track") !== snap.track);
+    if (explicitMismatch) return;
+    applySnapshotToSelects(snap);
+    if (savedTestSeriesMatches()) restoreActiveSeriesSnapshot();
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", restoreTestOnLoad);
+  } else {
+    restoreTestOnLoad();
   }
 })();

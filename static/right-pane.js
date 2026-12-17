@@ -89,6 +89,9 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   if (submitBtn) {
     submitBtn.addEventListener("click", function () {
+      if (typeof window.__wbIsExamMode === "function" && window.__wbIsExamMode()) {
+        return;
+      }
       setPaneOpen(true);
     });
   }

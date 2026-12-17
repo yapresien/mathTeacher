@@ -2,6 +2,16 @@ let currentAttemptNumber = 1;
 let currentParentSubmissionId = '';
 let questionStartedAt = Date.now();
 let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
+
+// Test modes (SAC / Mock Exam) never use the per-question submission flow.
+// Check both the body class and the mode select so a transient class change
+// can never fall back to /validate-stream or open the results drawer.
+window.__wbIsExamMode = function () {
+  if (document.body && document.body.classList.contains("mm-session-exam")) return true;
+  const sel = document.getElementById("sessionModeSelect");
+  const mode = ((sel && sel.value) || "").toLowerCase();
+  return mode === "sac" || mode === "mock_exam";
+};
 /* =========================================================================
    whiteboard-app.js — Next Question + Submit Work for the whiteboard flow.
    ========================================================================= */
@@ -171,12 +181,16 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
     if (progressEl) progressEl.style.width = "0%";
     const elapsedEl = document.getElementById("elapsedTimer");
     if (elapsedEl) elapsedEl.textContent = "0.0s";
+    const examMode = typeof window.__wbIsExamMode === "function" && window.__wbIsExamMode();
     const statusTitleEl = document.getElementById("statusTitle");
-    if (statusTitleEl) statusTitleEl.textContent = "Awaiting submission";
+    if (statusTitleEl) {
+      statusTitleEl.textContent = examMode ? "Test mode" : "Awaiting submission";
+    }
     const statusFeedbackEl = document.getElementById("statusFeedback");
     if (statusFeedbackEl) {
-      statusFeedbackEl.textContent =
-        "Write your solution on the main sheet, then click Submit Work.";
+      statusFeedbackEl.textContent = examMode
+        ? "This answer stays in its own question workspace. Click Finish Test to evaluate all questions."
+        : "Write your solution on the main sheet, then click Submit Work.";
     }
     const hintEl = document.getElementById("hintText");
     if (hintEl) hintEl.textContent = "";
@@ -299,6 +313,15 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
      ========================================================================= */
   submitBtn.addEventListener("click", async function () {
     submitBtn.disabled = true;
+    // Test mode has no per-question submission: the only submit action is
+    // the final Finish Test evaluation over every question workspace.
+    if (typeof window.__wbIsExamMode === "function" && window.__wbIsExamMode()) {
+      submitBtn.disabled = false;
+      if (typeof window.__wbFinishTest === "function") {
+        window.__wbFinishTest();
+      }
+      return;
+    }
     // Submission always captures the Main sheet, even if the student is
     // currently looking at a rough stage.
     if (window.__wbEnsureMainActive) window.__wbEnsureMainActive();
@@ -611,6 +634,11 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
   }
 
   window.__wbAutoSubmitIfInk = async function () {
+    // Test mode never submits while navigating between questions; answers
+    // stay in their per-question workspace until Finish Test.
+    if (typeof window.__wbIsExamMode === "function" && window.__wbIsExamMode()) {
+      return true;
+    }
     const hasInk = window.__wbHasMainInk
       ? window.__wbHasMainInk()
       : (window.Whiteboard && typeof window.Whiteboard.isEmpty === 'function'
@@ -627,6 +655,11 @@ let currentSessionId = 'sess_' + Math.random().toString(36).slice(2, 10);
   // Capture-phase listener intercepts Next Question before default question fetch
   let bypassAutoSubmit = false;
   nextBtn.addEventListener('click', async (e) => {
+    // In test mode question switches are handled by session-mode as pure
+    // workspace toggles; never auto-submit an individual answer there.
+    if (typeof window.__wbIsExamMode === "function" && window.__wbIsExamMode()) {
+      return;
+    }
     if (bypassAutoSubmit) {
       bypassAutoSubmit = false;
       return;
@@ -1718,9 +1751,9 @@ window.loadProblemOntoWhiteboard = function (item) {
       store.byKey[env.workspaceKey] = env;
       store.latestKey = env.workspaceKey;
       const keys = Object.keys(store.byKey);
-      if (keys.length > 10) {
+      if (keys.length > 25) {
         keys.sort(function (a, b) { return (store.byKey[a].savedAt || 0) - (store.byKey[b].savedAt || 0); });
-        keys.slice(0, keys.length - 10).forEach(function (k) {
+        keys.slice(0, keys.length - 25).forEach(function (k) {
           if (k !== env.workspaceKey) delete store.byKey[k];
         });
       }
@@ -1943,9 +1976,10 @@ window.loadProblemOntoWhiteboard = function (item) {
     const stage = activeStageObj();
     const isStage = !!stage;
     if (sheetModeNote) {
+      const exam = document.body.classList.contains("mm-session-exam");
       sheetModeNote.textContent = isStage
-        ? "Rough " + stage.num + " · not submitted"
-        : "Main sheet · submitted";
+        ? "Rough " + stage.num + (exam ? "" : " · not submitted")
+        : "Main sheet" + (exam ? "" : " · submitted");
     }
     if (selectToolBtn) selectToolBtn.classList.toggle("hidden", !isStage);
     if (trashStageBtn) trashStageBtn.classList.toggle("hidden", !isStage);
@@ -2339,6 +2373,53 @@ window.loadProblemOntoWhiteboard = function (item) {
       return !!(window.Whiteboard && window.Whiteboard.serializeState().ops.length);
     }
     return !!(workspace.main && workspace.main.ops && workspace.main.ops.length);
+  };
+
+  // Flush the live canvas into the active workspace and persist all layers.
+  window.__wbFlushWorkspace = function () {
+    if (!workspace) return;
+    captureLiveToActiveSlot(false);
+    persistNow();
+    flushServerSync();
+  };
+
+  // Capture a question's Main sheet (not rough stages) as a JPEG blob without
+  // disturbing the live workspace or the post-question's rough sheets.
+  window.__wbCaptureQuestionMain = async function (qLike, quality) {
+    if (!workspace || !window.Whiteboard) return null;
+    captureLiveToActiveSlot(false);
+    persistNow();
+
+    const ctx = qLike ? Object.assign({}, currentContext(), { question: qLike }) : currentContext();
+    const key = questionKeyOf(ctx);
+    let targetState = null;
+    if (workspace.key === key) {
+      targetState = workspace.main;
+    } else {
+      try {
+        const store = readStore();
+        const env = store.byKey[key];
+        const ws = env ? envelopeToWorkspace(env) : null;
+        if (ws && ws.main) targetState = ws.main;
+      } catch (_) {}
+    }
+    if (!targetState || !Array.isArray(targetState.ops) || targetState.ops.length === 0) {
+      return null;
+    }
+
+    let blob = null;
+    restoring = true;
+    try {
+      window.Whiteboard.restoreState(targetState);
+      window.Whiteboard.setZoom(1, false);
+      blob = await window.Whiteboard.getCroppedJpeg(typeof quality === "number" ? quality : 0.8);
+    } catch (_) {
+      blob = null;
+    } finally {
+      restoring = false;
+      if (workspace) applyWorkspaceToCanvas();
+    }
+    return blob;
   };
 
   /* ---------------- recovery ---------------- */
