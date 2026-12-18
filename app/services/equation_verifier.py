@@ -405,6 +405,53 @@ def build_integration_vcaa_steps(
     )
 
 
+
+def build_implicit_differentiation_vcaa_steps(
+    equation_latex: str,
+    topic_slug: str = "differentiation",
+) -> Optional[VerifiedEquationResult]:
+    """Differentiate F(x, y) = G(x, y) implicitly with respect to x using VCAA steps."""
+    parts = _split_equation(equation_latex)
+    if parts is None:
+        return None
+    lhs_raw, rhs_raw, bounds = parts
+    if bounds is not None:
+        return None
+    lhs_expr = parse_sympy(lhs_raw.replace(r"\log_{e}", r"\ln").replace(r"\log_e", r"\ln"))
+    rhs_expr = parse_sympy(rhs_raw.replace(r"\log_{e}", r"\ln").replace(r"\log_e", r"\ln"))
+    if lhs_expr is None or rhs_expr is None:
+        return None
+
+    syms = lhs_expr.free_symbols | rhs_expr.free_symbols
+    x = next((s for s in syms if s.name == "x"), None)
+    y = next((s for s in syms if s.name == "y"), None)
+    if x is None or y is None:
+        return None
+
+    relation = sp.expand(lhs_expr - rhs_expr)
+    dF_dx = sp.diff(relation, x)
+    dF_dy = sp.diff(relation, y)
+    if dF_dy == 0:
+        return None
+    dydx = sp.simplify(sp.idiff(relation, y, x))
+    ans_tex = _fmt_vce_latex(sp.latex(dydx))
+    rule = get_assessment_rule(topic_slug)
+
+    steps: Tuple[str, ...] = (
+        f"Setup — Treat \\(y\\) as a function of \\(x\\) in \\({_fmt_vce_latex(sp.latex(lhs_expr))} = {_fmt_vce_latex(sp.latex(rhs_expr))}\\).",
+        f"Differentiate Implicitly — Differentiate every term with respect to \\(x\\), applying the product rule to any \\(xy\\) term and multiplying each \\(y\\)-derivative by \\(\\frac{{dy}}{{dx}}\\): \\({_fmt_vce_latex(sp.latex(dF_dx))} + \\left({_fmt_vce_latex(sp.latex(dF_dy))}\\right)\\frac{{dy}}{{dx}} = 0\\).",
+        f"Collect dy/dx Terms — Move terms without \\(\\frac{{dy}}{{dx}}\\) to the right-hand side: \\(\\left({_fmt_vce_latex(sp.latex(dF_dy))}\\right)\\frac{{dy}}{{dx}} = {_fmt_vce_latex(sp.latex(-dF_dx))}\\).",
+        f"Isolate dy/dx — Divide both sides by \\({_fmt_vce_latex(sp.latex(dF_dy))}\\): \\(\\frac{{dy}}{{dx}} = {ans_tex}\\).",
+        f"VCAA Notation — {_format_notation_note(rule.required_notation[0])}",
+        f"Answer — Exact implicit derivative: \\(\\frac{{dy}}{{dx}} = {ans_tex}\\).",
+    )
+    return VerifiedEquationResult(
+        verified_answer_latex=ans_tex,
+        model_answer_matched=True,
+        vcaa_steps=steps,
+        domain_filtered_count=0,
+    )
+
 def resolve_vcaa_worked_solution(
     question_latex: str,
     question_text: str = "",
@@ -422,6 +469,17 @@ def resolve_vcaa_worked_solution(
         )
         if res is not None:
             return res
+
+    if "=" in candidate and (
+        topic_slug == "differentiation"
+        or re.search(r"\b(?:differentiate|implicit|gradient|tangent|normal)\b|dy/dx", text, re.I)
+    ):
+        imp_res = build_implicit_differentiation_vcaa_steps(
+            equation_latex=candidate,
+            topic_slug=topic_slug,
+        )
+        if imp_res is not None:
+            return imp_res
 
     if "=" in candidate and not re.match(r"^(?:y|f\(x\)|g\(x\)|h\(x\))\s*=", candidate):
         res = verify_equation_answer(

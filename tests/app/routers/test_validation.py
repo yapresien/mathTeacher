@@ -203,3 +203,80 @@ def test_finish_test_with_no_attempts_returns_empty_results(client):
         "marks_earned": 0,
         "items": [],
     }
+
+
+def test_only_restated_problem_covers_all_branches():
+    from app.routers.validation import _only_restated_problem
+
+    assert _only_restated_problem([r"x = t^2 + 1"], "", "") is False
+    assert _only_restated_problem([], "", r"x = t^2 + 1, y = t^3 - 3t") is True
+    assert _only_restated_problem([], r"x = t^2 + 1", r"x = t^2 + 1, y = t^3 - 3t") is True
+    assert (
+        _only_restated_problem(
+            [r"x = t^2 + 1", r"y = t^3 - 3t"],
+            r"y = t^3 - 3t",
+            r"x = t^2 + 1, y = t^3 - 3t",
+        )
+        is True
+    )
+    assert (
+        _only_restated_problem(
+            [r"x = t^2 + 1", r"y = t^3 - 3t", r"\frac{dy}{dx} = \frac{3t^2 - 3}{2t}"],
+            r"\frac{3t^2 - 3}{2t}",
+            r"x = t^2 + 1, y = t^3 - 3t",
+        )
+        is False
+    )
+
+
+def test_finish_test_scores_zero_when_only_problem_statement_written(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    import main
+    from app.routers import validation as val_mod
+
+    img_file = tmp_path / "sub_echo.jpg"
+    img_file.write_bytes(b"\xff\xd8\xff\xe0fakejpeg")
+    monkeypatch.setattr(val_mod.history_db, "SUBMISSIONS_DIR", tmp_path)
+
+    pending_row = {
+        "id": "sub_echo",
+        "session_question_index": 0,
+        "topic": "Differentiation",
+        "board": "VCE",
+        "marks": 3,
+        "question_text": r"For \(x = t^2 + 1, y = t^3 - 3t\), find \(\frac{dy}{dx}\).",
+        "question_latex": r"x = t^2 + 1, y = t^3 - 3t",
+        "reference_solution_latex": r"\frac{3t^2 - 3}{2t}",
+        "image_url": "/static/submissions/sub_echo.jpg",
+    }
+    monkeypatch.setattr(val_mod, "list_pending_submissions", lambda sid: [pending_row])
+    monkeypatch.setattr(val_mod, "optimize_image_for_vlm", lambda raw: "ZmFrZQ==")
+
+    captured_prompts = []
+
+    async def fake_vision(system_prompt, user_text, b64_image, max_tokens=600):
+        captured_prompts.append(user_text)
+        return (
+            "<type>DIFFERENTIATION</type>"
+            "<step>x = t^2 + 1</step>"
+            "<step>y = t^3 - 3t</step>"
+            "<final>y = t^3 - 3t</final>"
+        )
+
+    def fake_finalize(sub_id, **kwargs):
+        earned = 3 if kwargs.get("final_answer_correct") else 0
+        return {"marks": 3, "marks_earned": earned, "error_code": "INCOMPLETE_WORK", "step_by_step_json": "[]"}
+
+    monkeypatch.setattr(val_mod, "run_vision_prompt", fake_vision)
+    monkeypatch.setattr(val_mod, "finalize_submission", fake_finalize)
+
+    client = TestClient(main.app)
+    resp = client.post("/finish-test", data={"session_id": "sess_echo"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(captured_prompts) == 1
+    assert "Known problem:" not in captured_prompts[0]
+    item = body["items"][0]
+    assert item["final_answer_correct"] is False
+    assert item["marks_earned"] == 0
+    assert "Only the problem statement was written" in item["overall_feedback"]

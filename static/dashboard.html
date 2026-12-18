@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
-  <link rel="stylesheet" href="/static/dashboard.css?v=5" />
+  <link rel="stylesheet" href="/static/dashboard.css?v=6" />
 </head>
 <body>
   <header class="dash-topbar">
@@ -60,6 +60,17 @@
           <option value="SPECIALIST">Specialist</option>
         </select>
       </label>
+      <label class="test-modal-field">
+        <span>Test ID (optional)</span>
+        <input id="testIdInput" type="text" maxlength="24" autocomplete="off"
+               placeholder="TST-XXXXXXXXXX — enter a shared test paper" />
+      </label>
+      <p class="test-modal-hint">
+        Leave the Test ID blank to create a new fixed paper (the ID is shown inside the test).
+        Enter an existing Test ID to take that exact paper — it can be used by another
+        candidate only until it has been attempted.
+      </p>
+      <div id="testModalError" class="test-modal-error" role="alert" hidden></div>
       <div class="test-modal-actions">
         <button type="button" id="cancelTestModalBtn" class="btn-secondary">Cancel</button>
         <button type="button" id="beginTestBtn" class="btn-test">Start Test →</button>
@@ -181,6 +192,6 @@
     </div>
   </main>
 
-  <script src="/static/dashboard.js?v=7"></script>
+  <script src="/static/dashboard.js?v=9"></script>
 </body>
 </html>

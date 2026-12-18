@@ -751,6 +751,11 @@ html, body, #sheetScroll {
   background: #b91c1c;
   color: #ffffff;
 }
+.session-action.giveup {
+  border-color: #64748b;
+  background: #ffffff;
+  color: #475569;
+}
 .session-action:disabled { opacity: 0.55; cursor: wait; }
 body.mm-session-exam .session-mode-label { background: #b91c1c; }
 
@@ -895,6 +900,17 @@ body.mm-session-exam .session-mode-label { background: #b91c1c; }
   font-weight: 700;
   cursor: pointer;
 }
+.session-finish-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+.session-finish-actions .session-finish-close {
+  flex: 1 1 180px;
+  margin-top: 0;
+}
+.session-finish-close.giveup-confirm { background: #b91c1c; }
 
 /* SAC / Mock Exam: hints and worked solutions stay locked. */
 body.mm-session-exam #getNextHintBtn,
@@ -1178,7 +1194,8 @@ body.mm-session-exam .session-timer {
   font-size: 0.94rem;
   font-weight: 800;
 }
-body.mm-session-exam .session-action.finish {
+body.mm-session-exam .session-action.finish,
+body.mm-session-exam .session-action.giveup {
   min-height: 32px;
   padding: 5px 12px;
   font-size: 0.76rem;
@@ -1201,4 +1218,257 @@ body.mm-session-exam .session-action.finish {
   body.mm-session-exam #sheetTabs {
     margin-left: calc(var(--mm-offset) + 10px) !important;
   }
+}
+
+/* ---------- Test paper identity + dashboard exit ---------- */
+.session-test-id {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.12);
+  color: #fde68a;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.session-test-id[hidden] { display: none; }
+.session-action.dashboard {
+  border-color: #fbbf24;
+  background: #fbbf24;
+  color: #1e1b0b;
+}
+.session-dashboard-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  text-decoration: none;
+  background: #be123c;
+}
+
+/* ---------- Distinct SAC / Mock Exam skin (counter / exam conditions) ---------- */
+/* Practice and Drill keep the cool blue/cream study theme. A timed test uses
+   a sealed-paper, charcoal + burgundy + gold exam skin so it never reads as
+   casual practice or a drill. */
+body.mm-session-exam {
+  background:
+    radial-gradient(circle at 12% -10%, rgba(190, 18, 60, 0.28), transparent 42%),
+    radial-gradient(circle at 88% 110%, rgba(251, 191, 36, 0.12), transparent 46%),
+    repeating-linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.018) 0 2px,
+      transparent 2px 10px
+    ),
+    #090c12;
+}
+body.mm-session-exam .sheet-scroll {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(251, 191, 36, 0.08), transparent 55%);
+}
+body.mm-session-exam .sheet {
+  border-radius: 4px;
+  box-shadow:
+    0 0 0 1px rgba(251, 191, 36, 0.28),
+    0 14px 44px rgba(0, 0, 0, 0.62),
+    0 0 0 8px rgba(255, 255, 255, 0.025);
+}
+body.mm-session-exam #mmSplitLeftPane {
+  background:
+    linear-gradient(180deg, rgba(190, 18, 60, 0.12), transparent 170px),
+    #121621;
+  border-right: 1px solid rgba(251, 191, 36, 0.28);
+  box-shadow: inset -1px 0 0 rgba(190, 18, 60, 0.35);
+}
+body.mm-session-exam #mmSplitLeftPane .mm-pane-hdr {
+  border-bottom-color: rgba(251, 191, 36, 0.18);
+}
+body.mm-session-exam #mmSplitLeftPane .mm-pane-hdr h3 {
+  color: #fbbf24;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+body.mm-session-exam #mmSplitLeftPane .mm-pane-hdr h3::before {
+  content: "◆ ";
+  color: #be123c;
+}
+body.mm-session-exam #mmSplitLeftPane .mm-empty-state {
+  color: #94a3b8;
+}
+body.mm-session-exam #mmSplitLeftPane .q-text {
+  color: #f1f5f9;
+}
+body.mm-session-exam #mmSplitLeftPane .q-math {
+  background: #090c12;
+  border-color: rgba(251, 191, 36, 0.25);
+  color: #f8fafc;
+}
+body.mm-session-exam #mmSplitLeftPane .q-badge {
+  background: #4c0519;
+  color: #fecdd3;
+  border: 1px solid rgba(251, 113, 133, 0.35);
+}
+body.mm-session-exam .session-q-card {
+  border-color: #2b3242;
+  background: #171c29;
+  color: #e2e8f0;
+}
+body.mm-session-exam .session-q-card:hover {
+  border-color: #fbbf24;
+}
+body.mm-session-exam .session-q-card.active {
+  border-color: #fbbf24;
+  background: #202638;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.18);
+}
+body.mm-session-exam .session-q-card .step-num {
+  color: #f8fafc;
+}
+body.mm-session-exam .session-q-pill {
+  background: #2b3242;
+  color: #cbd5e1;
+}
+body.mm-session-exam .session-q-card.state-full .session-q-pill {
+  background: #14532d;
+  color: #bbf7d0;
+}
+body.mm-session-exam .session-q-card.state-partial .session-q-pill {
+  background: #78350f;
+  color: #fde68a;
+}
+body.mm-session-exam .session-q-card.state-wrong .session-q-pill {
+  background: #7f1d1d;
+  color: #fecaca;
+}
+body.mm-session-exam .session-q-preview {
+  color: #94a3b8;
+}
+body.mm-session-exam #sheetTabs {
+  background: transparent;
+}
+body.mm-session-exam .sheet-tab {
+  border-color: #334155;
+  background: #171c29;
+  color: #cbd5e1;
+}
+body.mm-session-exam .sheet-tab.active {
+  border-color: #be123c;
+  background: #be123c;
+  color: #ffffff;
+}
+body.mm-session-exam .sheet-tab.add {
+  background: transparent;
+  border-style: dashed;
+}
+body.mm-session-exam .session-status {
+  border-color: rgba(251, 191, 36, 0.38);
+  background: linear-gradient(180deg, #171c29, #0f131d);
+  color: #f8fafc;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+body.mm-session-exam .session-timer {
+  color: #fbbf24;
+  letter-spacing: 0.03em;
+}
+body.mm-session-exam .session-timer.session-timer-warn {
+  color: #fbbf24;
+}
+body.mm-session-exam .session-timer.session-timer-danger {
+  color: #fb7185;
+}
+body.mm-session-exam .session-action.finish {
+  border-color: #be123c;
+  background: #be123c;
+  color: #ffffff;
+}
+body.mm-session-exam .session-action.giveup {
+  border-color: #475569;
+  background: transparent;
+  color: #cbd5e1;
+}
+body.mm-session-exam .session-action.dashboard {
+  border-color: #fbbf24;
+  background: #fbbf24;
+  color: #1e1b0b;
+}
+body.mm-session-exam #sessionPrepBanner {
+  border-color: rgba(251, 191, 36, 0.4);
+  background: #171c29;
+  color: #fde68a;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+body.mm-session-exam #sessionFinishOverlay {
+  background: rgba(5, 7, 11, 0.78);
+}
+body.mm-session-exam .session-finish-card {
+  border-top: 4px solid #be123c;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65);
+}
+body.mm-session-exam .session-finish-score {
+  background: #fff1f2;
+  color: #881337;
+}
+
+/* Mock Exam gets its own indigo exam skin so it is distinguishable from a
+   SAC paper as well as from Drill / Practice. */
+body.mm-session-mock {
+  background:
+    radial-gradient(circle at 12% -10%, rgba(29, 78, 216, 0.34), transparent 44%),
+    radial-gradient(circle at 88% 110%, rgba(56, 189, 248, 0.14), transparent 46%),
+    repeating-linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.02) 0 2px,
+      transparent 2px 10px
+    ),
+    #080b14;
+}
+body.mm-session-mock #mmSplitLeftPane {
+  background:
+    linear-gradient(180deg, rgba(29, 78, 216, 0.18), transparent 170px),
+    #111827;
+  border-right-color: rgba(125, 211, 252, 0.3);
+  box-shadow: inset -1px 0 0 rgba(37, 99, 235, 0.4);
+}
+body.mm-session-mock #mmSplitLeftPane .mm-pane-hdr h3 {
+  color: #7dd3fc;
+}
+body.mm-session-mock #mmSplitLeftPane .mm-pane-hdr h3::before {
+  color: #3b82f6;
+}
+body.mm-session-mock #mmSplitLeftPane .q-badge {
+  background: #172554;
+  color: #bfdbfe;
+  border-color: rgba(96, 165, 250, 0.4);
+}
+body.mm-session-mock .session-q-card.active {
+  border-color: #38bdf8;
+  background: #1b2437;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+}
+body.mm-session-mock .session-q-card:hover {
+  border-color: #38bdf8;
+}
+body.mm-session-mock .sheet-tab.active {
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+}
+body.mm-session-mock .session-timer {
+  color: #7dd3fc;
+}
+body.mm-session-mock .session-status {
+  border-color: rgba(125, 211, 252, 0.38);
+}
+body.mm-session-mock .session-action.finish {
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+}
+body.mm-session-mock .session-finish-card {
+  border-top-color: #1d4ed8;
+}
+body.mm-session-mock .session-finish-score {
+  background: #eff6ff;
+  color: #1e3a8a;
 }

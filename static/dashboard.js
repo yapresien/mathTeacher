@@ -540,6 +540,12 @@
     if (isTest) {
       params.test = '1';
     }
+    if (options.testId) {
+      params.test_id = options.testId;
+    }
+    if (options.examType) {
+      params.exam_type = options.examType;
+    }
     window.location.href = whiteboardUrl(params);
   }
 
@@ -560,9 +566,19 @@
   const testTypeSelect = document.getElementById('testTypeSelect');
   const testTopicSelect = document.getElementById('testTopicSelect');
   const testTrackSelect = document.getElementById('testTrackSelect');
+  const testIdInput = document.getElementById('testIdInput');
+  const testModalError = document.getElementById('testModalError');
+
+  function showTestModalError(message) {
+    if (!testModalError) return;
+    testModalError.textContent = message || '';
+    testModalError.hidden = !message;
+  }
 
   function openTestModal() {
     if (!takeTestModal) return;
+    showTestModalError('');
+    if (testIdInput) testIdInput.value = '';
     const dashTopicSel = document.getElementById('dashTopic');
     if (dashTopicSel && testTopicSelect) {
       const slug = (dashTopicSel.value || '').split('::')[0];
@@ -581,6 +597,7 @@
   }
   function closeTestModal() {
     if (takeTestModal) takeTestModal.hidden = true;
+    showTestModalError('');
   }
   if (openTestModalBtn) openTestModalBtn.addEventListener('click', openTestModal);
   if (cancelTestModalBtn) cancelTestModalBtn.addEventListener('click', closeTestModal);
@@ -593,11 +610,62 @@
     });
   }
   if (beginTestBtn) {
-    beginTestBtn.addEventListener('click', () => {
+    beginTestBtn.addEventListener('click', async () => {
       const mode = testTypeSelect ? testTypeSelect.value : 'sac';
       const topic = testTopicSelect ? testTopicSelect.value : 'differentiation';
       const track = testTrackSelect ? testTrackSelect.value : 'METHODS';
-      launchWhiteboard(mode, { topic: topic, track: track });
+      const typedTestId = (testIdInput ? testIdInput.value : '').trim().toUpperCase();
+      showTestModalError('');
+      beginTestBtn.disabled = true;
+      const originalLabel = beginTestBtn.textContent;
+      beginTestBtn.textContent = typedTestId ? 'Loading Test…' : 'Creating Test…';
+      try {
+        let testId = typedTestId;
+        let launchMode = mode;
+        let launchTopic = topic;
+        let launchTrack = track;
+        let launchExamType = 'short-answer';
+        if (typedTestId) {
+          // Existing server-side test paper: every candidate receives the same
+          // stored questions until one candidate completes it.
+          const res = await fetch('/tests/' + encodeURIComponent(typedTestId));
+          if (res.status === 404) throw new Error('Test ID not found.');
+          if (!res.ok) throw new Error('Could not load that test paper.');
+          const paper = await res.json();
+          if (!paper.available) {
+            throw new Error('This test has already been attempted and cannot be reused.');
+          }
+          launchMode = paper.mode || launchMode;
+          launchTopic = paper.topic || launchTopic;
+          launchTrack = paper.track || launchTrack;
+          launchExamType = paper.exam_type || launchExamType;
+          testId = paper.test_id || typedTestId;
+        } else {
+          // New fixed test paper stored in SQLite. Questions are filled in on
+          // first use and then frozen for sharing.
+          const fd = new FormData();
+          fd.append('mode', mode);
+          fd.append('topic', topic);
+          fd.append('track', track);
+          fd.append('exam_type', 'short-answer');
+          fd.append('total', '10');
+          const res = await fetch('/tests', { method: 'POST', body: fd });
+          if (!res.ok) throw new Error('Could not create the test paper.');
+          const paper = await res.json();
+          testId = paper.test_id || '';
+          if (!testId) throw new Error('The server did not return a Test ID.');
+        }
+        launchWhiteboard(launchMode, {
+          topic: launchTopic,
+          track: launchTrack,
+          examType: launchExamType,
+          testId: testId,
+        });
+      } catch (err) {
+        showTestModalError(err && err.message ? err.message : 'Could not start the test.');
+        beginTestBtn.disabled = false;
+        beginTestBtn.textContent = originalLabel;
+      }
     });
   }
 

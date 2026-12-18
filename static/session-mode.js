@@ -39,6 +39,7 @@
   const nativeFetch = window.fetch.bind(window);
   const bootParams = new URLSearchParams(window.location.search);
   const urlSkill = (bootParams.get("skill") || "").trim();
+  const bootTestId = (bootParams.get("test_id") || "").trim();
 
   let series = null;
   let timerId = null;
@@ -89,6 +90,16 @@
   function isTestMode(mode) {
     return !!configFor(mode || (series ? series.mode : currentMode())).exam;
   }
+
+  function usesSeries(mode) {
+    const m = (mode || (series ? series.mode : currentMode()) || "practice").toLowerCase();
+    // SAC / Mock Exam use the cached test series; Drill keeps its focused
+    // 10-question series. Practice is the original single-question flow.
+    return m === "drill" || isTestMode(m);
+  }
+  window.__wbSessionUsesSeries = function (mode) {
+    return usesSeries(mode);
+  };
 
   function filtersKey() {
     return [
@@ -149,6 +160,8 @@
     const cfg = configFor(mode);
     const activeExam = !!cfg.exam && !!(series && !series.finished);
     document.body.classList.toggle("mm-session-exam", !!cfg.exam);
+    document.body.classList.toggle("mm-session-sac", mode === "sac");
+    document.body.classList.toggle("mm-session-mock", mode === "mock_exam");
     document.body.classList.toggle("mm-session-timed", cfg.minutes > 0);
     lockScope(activeExam);
   }
@@ -165,6 +178,13 @@
     fd.append("track", s.track);
     fd.append("exam_type", s.examType);
     if (s.targetSkill) fd.append("target_sub_skill", s.targetSkill);
+    if (s.testId) {
+      // Server-side test papers are immutable: the first candidate to reach
+      // an index stores the question, and every later candidate receives it.
+      fd.append("test_id", s.testId);
+      fd.append("session_id", s.id);
+      fd.append("question_index", String(slot.index));
+    }
 
     const res = await nativeFetch("/generate-question", { method: "POST", body: fd });
     if (!res.ok) {
@@ -184,6 +204,9 @@
     if (!slot) return Promise.reject(new Error("Question slot missing"));
     if (slot.data) return Promise.resolve(slot.data);
     if (slot.promise) return slot.promise;
+    if (s.cachingStopped) {
+      return Promise.reject(new Error("Question caching stopped."));
+    }
     if (s.cachedOnly) {
       // Restored test sessions are frozen: never call /generate-question for
       // a slot that is missing; the cached bank is the source of truth.
@@ -197,10 +220,10 @@
     const p = (async function () {
       let lastErr = null;
       for (let attempt = 0; attempt < 3; attempt++) {
-        if (series !== s) throw new Error("series replaced");
+        if (series !== s || s.cachingStopped) throw new Error("series replaced");
         try {
           const q = await fetchGeneratedQuestion(s, slot);
-          if (series !== s) throw new Error("series replaced");
+          if (series !== s || s.cachingStopped) throw new Error("series replaced");
           const sig = questionSignature(q);
           if (s.signatures.has(sig) && attempt < 2) {
             lastErr = new Error("duplicate question generated");
@@ -229,6 +252,9 @@
           lastErr = err;
           if (err && err.message === "series replaced") throw err;
         }
+      }
+      if (s.cachingStopped) {
+        throw lastErr || new Error("Question caching stopped.");
       }
       slot.status = "error";
       slot.error = (lastErr && lastErr.message) || "Question generation failed";
@@ -259,7 +285,7 @@
   function pregenerateSeries(s) {
     let nextIndex = 0;
     async function worker() {
-      while (series === s) {
+      while (series === s && !s.cachingStopped) {
         const i = nextIndex++;
         if (i >= s.questions.length) return;
         try {
@@ -307,6 +333,14 @@
   function startSeries(reason) {
     stopTimer();
     const mode = currentMode();
+    if (!usesSeries(mode)) {
+      // Practice is the original single-question workflow handled directly
+      // by whiteboard-app.js — never start a cached 10-question series.
+      series = null;
+      applyModeLocks();
+      render();
+      return null;
+    }
     const cfg = configFor(mode);
     const questions = [];
     for (let i = 0; i < SERIES_LENGTH; i++) {
@@ -342,8 +376,10 @@
       cancelled: false,
       prepared: false,
       cachedOnly: false,
+      cachingStopped: false,
       evaluating: false,
       total: SERIES_LENGTH,
+      testId: bootTestId || "",
       id: "sess_" + Math.random().toString(36).slice(2, 10),
     };
     s.title =
@@ -352,6 +388,7 @@
     series = s;
     window.__wbSessionId = s.id;
     window.__wbSessionTitle = s.title;
+    window.__wbTestId = s.testId || "";
     const existingOverlay = el("sessionFinishOverlay");
     if (existingOverlay) existingOverlay.hidden = true;
     if (cfg.exam) {
@@ -374,6 +411,7 @@
   }
 
   function ensureSeries() {
+    if (!usesSeries(series ? series.mode : currentMode())) return null;
     if (!series || series.key !== filtersKey()) startSeries(false);
     return series;
   }
@@ -575,8 +613,9 @@
     if (series.finished || series.expired || series.cancelled) return;
     try {
       const payload = {
-        v: 2,
+        v: 3,
         id: series.id,
+        testId: series.testId || "",
         title: series.title,
         key: series.key,
         mode: series.mode,
@@ -641,6 +680,9 @@
 
   function snapshotMatchesFilters(snap) {
     if (!snap) return false;
+    // A Dashboard launch of a specific server-side test paper must never be
+    // hijacked by an older cached test for the same topic/mode.
+    if (bootTestId && (snap.testId || "") !== bootTestId) return false;
     return !snap.key || snap.key === filtersKey();
   }
 
@@ -739,8 +781,10 @@
         cancelled: false,
         prepared: wasStarted,
         cachedOnly: wasStarted,
+        cachingStopped: false,
         evaluating: false,
         total: Number(snap.total) || snap.questions.length,
+        testId: snap.testId || "",
         id: snap.id,
         title: snap.title || "",
       };
@@ -751,6 +795,7 @@
       series = restored;
       window.__wbSessionId = restored.id;
       window.__wbSessionTitle = restored.title;
+      window.__wbTestId = restored.testId || "";
       applyModeLocks();
 
       let targetSlot = restored.questions[restored.currentIndex];
@@ -840,7 +885,10 @@
     const timerEl = el("sessionTimer");
     const selectEl = el("sessionQuestionSelect");
     const reattemptBtn = el("sessionReattemptBtn");
+    const giveUpBtn = el("sessionGiveUpBtn");
     const finishBtn = el("sessionFinishBtn");
+    const testIdEl = el("sessionTestId");
+    const dashboardBtn = el("sessionDashboardBtn");
 
     const exam = isTestMode(series.mode);
     if (modeEl) {
@@ -924,6 +972,27 @@
       reattemptBtn.disabled = true;
     }
 
+    if (testIdEl) {
+      const showTestId = isTestMode(series.mode) && !!series.testId;
+      testIdEl.hidden = !showTestId;
+      testIdEl.textContent = showTestId ? "Test " + series.testId : "";
+      testIdEl.title = showTestId
+        ? "Share this Test ID with another candidate before it is attempted."
+        : "";
+    }
+
+    if (dashboardBtn) {
+      const canLeave = isTestMode(series.mode) &&
+        (series.finished || series.cancelled || series.expired);
+      dashboardBtn.hidden = !canLeave;
+    }
+
+    if (giveUpBtn) {
+      const showGiveUp = isTestMode(series.mode);
+      giveUpBtn.hidden = !showGiveUp || series.finished || series.evaluating;
+      giveUpBtn.disabled = series.evaluating || series.cancelled;
+    }
+
     if (finishBtn) {
       const show = isTestMode(series.mode);
       finishBtn.hidden = !show;
@@ -971,6 +1040,8 @@
   };
 
   window.__wbSessionTakeNextQuestion = async function () {
+    // Only SAC / Mock Exam and Drill use the cached question series.
+    if (!usesSeries(series ? series.mode : currentMode())) return null;
     let s = series;
     if (!s || s.key !== filtersKey()) {
       s = startSeries(false);
@@ -1012,6 +1083,7 @@
 
   window.__wbSessionGoToQuestion = async function (index) {
     const s = ensureSeries();
+    if (!s) return null;
     if (s.finished) {
       toast("Test finished — review the results table.");
       render();
@@ -1062,7 +1134,7 @@
   };
 
   window.__wbSessionMarkPending = function (index, data) {
-    if (!series) return;
+    if (!series || !usesSeries(series.mode)) return;
     const slot = series.questions[index];
     if (!slot) return;
     slot.submission = {
@@ -1078,7 +1150,7 @@
   };
 
   window.__wbSessionRecordResult = function (index, payload) {
-    if (!series) return;
+    if (!series || !usesSeries(series.mode)) return;
     const slot = series.questions[index];
     if (!slot) return;
     slot.outcome = payload || {};
@@ -1150,7 +1222,7 @@
     const note = document.createElement("div");
     note.className = "session-finish-note";
     note.textContent =
-      "Each problem is evaluated individually. Reattempts replaced the saved answer before finishing; results are final after Finish Test.";
+      "Each attempted problem is evaluated individually. Unattempted problems are recorded as not submitted (0 marks); results are final after finishing the test.";
     card.appendChild(note);
 
     const tableWrap = document.createElement("div");
@@ -1295,6 +1367,9 @@
     tableWrap.appendChild(table);
     card.appendChild(tableWrap);
 
+    const actions = document.createElement("div");
+    actions.className = "session-finish-actions";
+
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "session-finish-close";
@@ -1302,7 +1377,15 @@
     closeBtn.addEventListener("click", function () {
       overlay.hidden = true;
     });
-    card.appendChild(closeBtn);
+    actions.appendChild(closeBtn);
+
+    const dashLink = document.createElement("a");
+    dashLink.className = "session-finish-close session-dashboard-link";
+    dashLink.href = "/";
+    dashLink.textContent = "Back to Dashboard";
+    actions.appendChild(dashLink);
+
+    card.appendChild(actions);
 
     overlay.appendChild(card);
     overlay.hidden = false;
@@ -1338,6 +1421,7 @@
       fd.append("ground_truth_latex", q.exact_answer_latex || "");
       fd.append("session_mode", s.mode);
       fd.append("session_id", s.id);
+      if (s.testId) fd.append("test_id", s.testId);
       fd.append("session_title", s.title || "");
       fd.append("exam_type", q.exam_type || s.examType || "Exam 1 (Tech-Free)");
       if (q.difficulty) fd.append("difficulty", q.difficulty);
@@ -1365,8 +1449,67 @@
     return submitted;
   }
 
-  async function finishTest() {
+  function confirmGiveUp() {
     const s = series;
+    if (!s || !isTestMode(s.mode)) return;
+    if (s.finished) {
+      showFinishResults(s);
+      return;
+    }
+    if (s.evaluating) return;
+    if (s.cancelled) {
+      toast("This test was cancelled.");
+      return;
+    }
+    const overlay = ensureFinishOverlay();
+    overlay.innerHTML = "";
+
+    const card = document.createElement("div");
+    card.className = "session-finish-card session-giveup-card";
+
+    const title = document.createElement("h2");
+    title.textContent = "Give up this test?";
+    card.appendChild(title);
+
+    const note = document.createElement("div");
+    note.className = "session-finish-note";
+    note.textContent =
+      "You can submit without attempting any question. Any answers currently on " +
+      "the Main sheets will be evaluated; unattempted questions are recorded as " +
+      "not submitted (0 marks). The test will end and cannot be resumed.";
+    card.appendChild(note);
+
+    const actions = document.createElement("div");
+    actions.className = "session-finish-actions";
+
+    const keepBtn = document.createElement("button");
+    keepBtn.type = "button";
+    keepBtn.className = "session-finish-close";
+    keepBtn.textContent = "Keep Going";
+    keepBtn.addEventListener("click", function () {
+      overlay.hidden = true;
+    });
+    actions.appendChild(keepBtn);
+
+    const giveBtn = document.createElement("button");
+    giveBtn.type = "button";
+    giveBtn.id = "confirmGiveUpBtn";
+    giveBtn.className = "session-finish-close giveup-confirm";
+    giveBtn.textContent = "Give Up & Submit";
+    giveBtn.addEventListener("click", function () {
+      overlay.hidden = true;
+      finishTest({ giveUp: true });
+    });
+    actions.appendChild(giveBtn);
+
+    card.appendChild(actions);
+    overlay.appendChild(card);
+    overlay.hidden = false;
+  }
+
+  async function finishTest(options) {
+    const s = series;
+    const giveUp = !!(options && options.giveUp);
     if (!s || !isTestMode(s.mode)) return;
     if (s.cancelled) {
       toast("This test was cancelled.");
@@ -1377,9 +1520,14 @@
       return;
     }
     if (s.evaluating) return;
-    if (!s.prepared) {
-      toast("Still caching all questions — please wait a moment.");
+    if (!s.prepared && !giveUp) {
+      toast("Still caching all questions — please wait a moment, or click Give Up.");
       return;
+    }
+    if (giveUp) {
+      // Stop any remaining background caching immediately; in-flight
+      // responses are ignored by loadSlot once cachingStopped is set.
+      s.cachingStopped = true;
     }
 
     s.evaluating = true;
@@ -1393,8 +1541,21 @@
 
       const fd = new FormData();
       fd.append("session_id", s.id);
+      if (s.testId) fd.append("test_id", s.testId);
       const res = await nativeFetch("/finish-test", { method: "POST", body: fd });
       let data = await res.json().catch(function () { return {}; });
+      if (res.status === 409) {
+        // Another candidate already completed this paper, or the server
+        // rejected a duplicate submission. The paper cannot be reused.
+        s.evaluating = false;
+        s.cancelled = true;
+        stopTimer();
+        clearActiveTestCache();
+        applyModeLocks();
+        render();
+        toast("This test has already been attempted and can no longer be submitted.");
+        return;
+      }
       if (res.status === 404) {
         // No saved attempts: still produce the per-problem results sheet with
         // every question marked unattempted.
@@ -1445,6 +1606,7 @@
   }
 
   window.__wbFinishTest = finishTest;
+  window.__wbGiveUpTest = confirmGiveUp;
 
   function applyUrlParams() {
     const topic = bootParams.get("topic");
@@ -1462,9 +1624,26 @@
       const node = el(id);
       if (!node) return;
       node.addEventListener("change", function () {
+        if (!usesSeries(currentMode())) {
+          // Switching to Practice restores the original single-question flow
+          // (one generation per Next Question).
+          if (series) {
+            stopTimer();
+            clearActiveTestCache();
+            series = null;
+            window.__wbSessionId = "";
+            window.__wbSessionTitle = "";
+            window.__wbTestId = "";
+            const overlay = el("sessionFinishOverlay");
+            if (overlay) overlay.hidden = true;
+          }
+          applyModeLocks();
+          render();
+          return;
+        }
         if (series) {
           startSeries(true);
-        } else if (id === "sessionModeSelect" && isTestMode(currentMode())) {
+        } else if (id === "sessionModeSelect" && usesSeries(currentMode())) {
           startSeries(true);
         } else {
           applyModeLocks();
@@ -1496,6 +1675,20 @@
       });
     }
 
+    const giveUpBtn = el("sessionGiveUpBtn");
+    if (giveUpBtn) {
+      giveUpBtn.addEventListener("click", function () {
+        confirmGiveUp();
+      });
+    }
+
+    const dashboardBtn = el("sessionDashboardBtn");
+    if (dashboardBtn) {
+      dashboardBtn.addEventListener("click", function () {
+        window.location.href = "/";
+      });
+    }
+
     const finishBtn = el("sessionFinishBtn");
     if (finishBtn) {
       finishBtn.addEventListener("click", function () {
@@ -1521,10 +1714,20 @@
     }
 
     applyUrlParams();
-    // Plain /whiteboard still preserves the draft-recovery screen: a new
-    // series begins when the student clicks Next Question. Dashboard entries
-    // (auto=1 / test=1) start pre-generating all 10 questions immediately.
-    if (bootParams.get("auto") === "1" || bootParams.get("test") === "1") {
+    // Practice keeps the original single-question flow: one
+    // /generate-question call per Next Question click, with hints and worked
+    // solutions. SAC / Mock Exam (and Drill) use the cached 10-question series.
+    if (
+      bootParams.get("auto") === "1" ||
+      bootParams.get("test") === "1" ||
+      !!bootTestId
+    ) {
+      if (!usesSeries(currentMode())) {
+        window.__wbSessionAutoHandlesBoot = false;
+        applyModeLocks();
+        render();
+        return;
+      }
       const snap = readActiveSnapshot();
       if (snap) applySnapshotToSelects(snap);
       const resumed = savedTestSeriesMatches() && restoreActiveSeriesSnapshot();

@@ -15,6 +15,7 @@ from app.curriculum_profiles import get_board_profile
 from app.schemas import GeneratedQuestion
 from app.services.bank_retriever import load_exemplars
 from app.services.llm_client import run_text_prompt
+from app.services import history_db
 from app.services.math_validator import parse_sympy, solve_reference_latex
 from app.utils.xml_parser import extract_tag
 from training.topics import get_topic_module
@@ -102,9 +103,27 @@ async def generate_practice_question(
     exam_type: str = Form("Exam 1 (Tech-Free)"),
     difficulty: str = Form("Medium"),
     target_sub_skill: Optional[str] = Form(""),
+    test_id: Optional[str] = Form(""),
+    session_id: Optional[str] = Form(""),
+    question_index: Optional[int] = Form(-1),
 ) -> GeneratedQuestion:
     """Generate a syllabus-aligned question enforcing track boundaries & SymPy soundness."""
     try:
+        if (test_id or "").strip():
+            test_row = history_db.get_test(test_id or "")
+            if not test_row:
+                raise HTTPException(status_code=404, detail="Test not found")
+            if not history_db.test_is_available(test_row, session_id or ""):
+                raise HTTPException(
+                    status_code=409,
+                    detail="This test has already been attempted.",
+                )
+            cached_index = int(question_index if question_index is not None else -1)
+            cached_questions = test_row.get("questions") or []
+            if 0 <= cached_index < len(cached_questions) and cached_questions[cached_index]:
+                # A test paper is immutable once a question is stored, so a
+                # second candidate receives the same question for this index.
+                return GeneratedQuestion(**cached_questions[cached_index])
         board_id = board.upper()
         requested_track = (
             track.upper() if track.upper() in {"METHODS", "SPECIALIST"} else "METHODS"
@@ -451,7 +470,7 @@ async def generate_practice_question(
 
         vcaa_steps = locals().get("vcaa_steps") or []
         _RECENT_PROBLEMS.append(_norm_math(question_latex))
-        return GeneratedQuestion(
+        generated = GeneratedQuestion(
             board=board_id,
             topic=topic,
             exam_type=exam_type,
@@ -462,22 +481,55 @@ async def generate_practice_question(
             diagram_path="",
             vcaa_steps=vcaa_steps,
         )
+        if (test_id or "").strip() and int(question_index if question_index is not None else -1) >= 0:
+            saved = history_db.save_test_question(
+                test_id or "",
+                int(question_index),
+                generated.model_dump(),
+                session_id=session_id or "",
+            )
+            if saved is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This test has already been attempted.",
+                )
+        return generated
+    except HTTPException:
+        # Preserve test-paper errors (404 / 409) instead of turning them into
+        # an opaque 500 response.
+        raise
     except Exception as exc:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(exc))
 
 
 def filter_hint_steps(steps: list[str]) -> list[str]:
-    """Keep intermediate method steps only and omit the final Answer line."""
-    non_final = [
-        step
-        for step in steps
-        if not str(step).strip().lower().startswith("answer —")
-        and not str(step).strip().lower().startswith("answer:")
-    ]
-    if len(non_final) < len(steps):
-        return non_final
-    return steps[:-1] if len(steps) > 1 else steps
+    """Turn worked steps into non-spoiler coaching nudges without computed results."""
+    spoiler_prefixes = (
+        "answer —",
+        "answer:",
+        "isolate ",
+        "evaluate bounds —",
+        "simplify —",
+    )
+    hints: list[str] = []
+    for raw in steps:
+        text = str(raw or "").strip()
+        low = text.lower()
+        if not text or low.startswith(spoiler_prefixes):
+            continue
+        if " — " in text:
+            label, body = text.split(" — ", 1)
+        else:
+            label, body = "Hint", text
+        # Drop computed result clauses after a colon or "This gives ..."
+        nudge = re.split(r":\s*\\\(|(?:\.\s*)?This gives\s+\\\(", body, maxsplit=1)[0].strip()
+        nudge = nudge.rstrip(" .:")
+        if not nudge:
+            continue
+        hints.append(f"{label.strip()} — {nudge}.")
+    return hints
+
 
 @router.post("/vcaa-worked-solution")
 async def generate_worked_solution(

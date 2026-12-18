@@ -53,6 +53,29 @@ def _format_sse(event_type: str, payload: dict) -> str:
     return f"event: {event_type}\ndata: {json.dumps(payload)}\n\n"
 
 
+
+def _only_restated_problem(
+    student_steps: List[str],
+    final_answer: str,
+    gt_prob: str,
+) -> bool:
+    """Return True when transcribed ink only echoes given problem equations."""
+    norm = lambda s: normalize_latex(s or "").replace(" ", "").lower()
+    given_parts = {
+        norm(part)
+        for part in (gt_prob or "").replace(";", ",").split(",")
+        if norm(part)
+    }
+    if not given_parts:
+        return False
+    lines = [norm(s) for s in (student_steps or []) if norm(s)]
+    if not lines and norm(final_answer):
+        lines = [norm(final_answer)]
+    if not lines:
+        return True
+    return all(line in given_parts for line in lines)
+
+
 def _same_expr_text(a: str, b: str) -> bool:
     na = normalize_latex(a).replace(" ", "")
     nb = normalize_latex(b).replace(" ", "")
@@ -102,11 +125,7 @@ async def validate_stream(
 
             ocr_raw = await run_vision_prompt(
                 system_prompt=OCR_PROMPT,
-                user_text=(
-                    f"Known problem: {ground_truth_problem.strip()}. Transcribe ONLY the student's handwritten steps and final answer."
-                    if (ground_truth_problem or "").strip()
-                    else "Transcribe the problem and each handwritten line."
-                ),
+                user_text="Transcribe strictly the handwritten ink visible in the image, line by line. Do NOT solve the problem, complete missing steps, or infer an unwritten final answer.",
                 b64_image=b64_img,
                 max_tokens=600,
             )
@@ -186,10 +205,20 @@ async def validate_stream(
             else:
                 tutor_hint = "Check each differentiation step and confirm all parts of the prompt are answered."
 
-            is_correct, summary = check_final(
-                student_latex=ocr_data["final_answer_latex"],
-                target_latex=ref_ans,
-                curriculum=curriculum,topic=str(locals().get("topic") or "differentiation"))
+            if _only_restated_problem(
+                ocr_data["student_steps_latex"],
+                ocr_data["final_answer_latex"],
+                gt_prob,
+            ):
+                is_correct = False
+                summary = "Only the problem statement was written — add your solution steps and final answer."
+            else:
+                is_correct, summary = check_final(
+                    student_latex=ocr_data["final_answer_latex"],
+                    target_latex=ref_ans,
+                    curriculum=curriculum,
+                    topic=str(locals().get("topic") or "differentiation"),
+                )
 
             if test_mode:
                 summary = (
@@ -280,9 +309,16 @@ async def submit_test_attempt(
     input_device: Optional[str] = Form("unknown"),
     session_question_index: Optional[int] = Form(0),
     attempt_number: Optional[int] = Form(1),
+    test_id: Optional[str] = Form(""),
 ):
     """Save a SAC/Mock attempt without evaluating it yet. Reattempts replace it."""
     raw_bytes = await image.read()
+    if (test_id or "").strip():
+        test_row = history_db.get_test(test_id or "")
+        if not test_row:
+            raise HTTPException(status_code=404, detail="Test not found.")
+        if not history_db.test_is_available(test_row, session_id or ""):
+            raise HTTPException(status_code=409, detail="This test has already been attempted.")
     if not _has_handwritten_ink(raw_bytes):
         raise HTTPException(status_code=400, detail="Sheet is empty — write your solution before submitting.")
     if not (session_id or "").strip():
@@ -324,6 +360,15 @@ async def submit_test_attempt(
         evaluation_pending=True,
         session_question_index=idx,
     )
+    if (test_id or "").strip():
+        # The first saved answer marks the paper as attempted: this candidate
+        # (and only this session) may continue/finish, while other candidates
+        # can no longer reuse the Test ID.
+        history_db.complete_test(
+            test_id or "",
+            session_id=session_id,
+            status="attempted",
+        )
     return {
         "submission_id": sub_id,
         "status": "pending",
@@ -333,12 +378,23 @@ async def submit_test_attempt(
 
 
 @router.post("/finish-test")
-async def finish_test(session_id: str = Form(...)):
+async def finish_test(
+    session_id: str = Form(...),
+    test_id: Optional[str] = Form(""),
+):
     """Evaluate every pending SAC/Mock attempt once the student clicks Finished."""
+    if (test_id or "").strip():
+        test_row = history_db.get_test(test_id or "")
+        if not test_row:
+            raise HTTPException(status_code=404, detail="Test not found.")
+        if not history_db.test_is_available(test_row, session_id):
+            raise HTTPException(status_code=409, detail="This test has already been attempted.")
     pending = list_pending_submissions(session_id)
     if not pending:
         # Finishing a test with no attempted questions is valid: the client
         # renders the results sheet with every problem marked unattempted.
+        if (test_id or "").strip():
+            history_db.complete_test(test_id or "", session_id=session_id)
         return {
             "session_id": session_id,
             "total": 0,
@@ -380,11 +436,7 @@ async def finish_test(session_id: str = Form(...)):
             b64_img = await asyncio.to_thread(optimize_image_for_vlm, raw_bytes)
             ocr_raw = await run_vision_prompt(
                 system_prompt=OCR_PROMPT,
-                user_text=(
-                    f"Known problem: {gt_prob}. Transcribe ONLY the student's handwritten steps and final answer."
-                    if gt_prob
-                    else "Transcribe the problem and each handwritten line."
-                ),
+                user_text="Transcribe strictly the handwritten ink visible in the image, line by line. Do NOT solve the problem, complete missing steps, or infer an unwritten final answer.",
                 b64_image=b64_img,
                 max_tokens=600,
             )
@@ -403,12 +455,16 @@ async def finish_test(session_id: str = Form(...)):
             )
             sympy_ref = solve_reference_latex(unsolved_problem, problem_type)
             verified_ref = (gt_ans if gt_ans else "") or sympy_ref or ""
-            is_correct, _summary = check_final(
-                student_latex=final_answer,
-                target_latex=verified_ref,
-                curriculum=(row.get("board") or "VCE"),
-                topic=topic,
-            )
+            only_restated = _only_restated_problem(student_steps, final_answer, gt_prob)
+            if only_restated:
+                is_correct = False
+            else:
+                is_correct, _summary = check_final(
+                    student_latex=final_answer,
+                    target_latex=verified_ref,
+                    curriculum=(row.get("board") or "VCE"),
+                    topic=topic,
+                )
             detected_sub_skill = ""
             if diff_topic.TOPIC_FILTER_RE.search(topic or ""):
                 detected_sub_skill = diff_topic.classify(
@@ -441,9 +497,13 @@ async def finish_test(session_id: str = Form(...)):
                 "final_answer_latex": final_answer,
                 "final_answer_correct": bool(is_correct),
                 "overall_feedback": (
-                    "Correct — your final answer is mathematically exact."
-                    if is_correct
-                    else "Needs review — your final answer does not match the expected answer."
+                    "Only the problem statement was written — no solution steps found."
+                    if only_restated
+                    else (
+                        "Correct — your final answer is mathematically exact."
+                        if is_correct
+                        else "Needs review — your final answer does not match the expected answer."
+                    )
                 ),
                 "marks": marks,
                 "marks_earned": earned,
@@ -466,6 +526,9 @@ async def finish_test(session_id: str = Form(...)):
                 "evaluated": False,
                 "error": str(exc),
             })
+
+    if (test_id or "").strip():
+        history_db.complete_test(test_id or "", session_id=session_id)
 
     return {
         "session_id": session_id,

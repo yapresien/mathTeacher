@@ -88,6 +88,28 @@ def init_db() -> None:
             )
             """
         )
+        # Server-side test papers. A test id identifies a fixed 10-question
+        # paper that can be loaded by any candidate until it is completed.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS tests (
+                test_id TEXT PRIMARY KEY,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                mode TEXT NOT NULL DEFAULT 'sac',
+                topic TEXT NOT NULL DEFAULT 'differentiation',
+                track TEXT NOT NULL DEFAULT 'METHODS',
+                exam_type TEXT NOT NULL DEFAULT 'short-answer',
+                total INTEGER NOT NULL DEFAULT 10,
+                questions_json TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'ready',
+                created_by TEXT DEFAULT '',
+                completed_by TEXT DEFAULT '',
+                completed_session_id TEXT DEFAULT '',
+                completed_at TIMESTAMP
+            )
+            """
+        )
 
 def detect_question_type(question_text: str, sub_skill: str) -> str:
     qt = (question_text or "").lower()
@@ -504,6 +526,164 @@ def get_analytics_report(topic: str = "") -> Dict[str, Any]:
         "by_session_mode": list(by_mode.values()),
         "repeated_mistakes": repeated_mistakes,
     }
+
+def _test_dict(row: sqlite3.Row) -> Dict[str, Any]:
+    data = dict(row)
+    try:
+        questions = json.loads(data.pop("questions_json") or "[]")
+    except (TypeError, ValueError):
+        questions = []
+    if not isinstance(questions, list):
+        questions = []
+    data["questions"] = questions
+    data["total"] = int(data.get("total") or len(questions) or 10)
+    data["available"] = data.get("status") not in {
+        "completed",
+        "cancelled",
+        "attempted",
+    }
+    return data
+
+
+def create_test(
+    *,
+    mode: str = "sac",
+    topic: str = "differentiation",
+    track: str = "METHODS",
+    exam_type: str = "short-answer",
+    total: int = 10,
+    created_by: str = "",
+    questions: Optional[List[Any]] = None,
+) -> Dict[str, Any]:
+    """Create a shareable test paper and persist it in SQLite."""
+    init_db()
+    test_id = "TST-" + uuid.uuid4().hex[:10].upper()
+    count = max(1, int(total or 10))
+    seed = list(questions or [])[:count]
+    seed += [None] * (count - len(seed))
+    with _connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO tests (
+                test_id, mode, topic, track, exam_type, total,
+                questions_json, status, created_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', ?)
+            """,
+            (
+                test_id,
+                (mode or "sac").lower(),
+                (topic or "differentiation").lower(),
+                (track or "METHODS").upper(),
+                (exam_type or "short-answer"),
+                count,
+                json.dumps(seed, ensure_ascii=False),
+                created_by or "",
+            ),
+        )
+    return get_test(test_id) or {}
+
+
+def get_test(test_id: str) -> Optional[Dict[str, Any]]:
+    init_db()
+    if not (test_id or "").strip():
+        return None
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM tests WHERE UPPER(test_id) = UPPER(?)",
+            ((test_id or "").strip(),),
+        ).fetchone()
+    return _test_dict(row) if row else None
+
+
+def save_test_question(
+    test_id: str,
+    question_index: int,
+    question: Dict[str, Any],
+    *,
+    session_id: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Store one generated question on a test paper (idempotent per index)."""
+    init_db()
+    if not (test_id or "").strip():
+        return None
+    idx = int(question_index)
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM tests WHERE UPPER(test_id) = UPPER(?)",
+            ((test_id or "").strip(),),
+        ).fetchone()
+        if not row:
+            return None
+        if (row["status"] or "").lower() in {"completed", "cancelled"}:
+            return None
+        questions = json.loads(row["questions_json"] or "[]")
+        if not isinstance(questions, list):
+            questions = []
+        total = int(row["total"] or 10)
+        if idx < 0 or idx >= total:
+            return None
+        while len(questions) < total:
+            questions.append(None)
+        questions[idx] = question
+        conn.execute(
+            """
+            UPDATE tests
+            SET questions_json = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE test_id = ?
+            """,
+            (json.dumps(questions[:total], ensure_ascii=False), row["test_id"]),
+        )
+    return get_test(test_id)
+
+
+def complete_test(
+    test_id: str,
+    *,
+    session_id: str = "",
+    completed_by: str = "",
+    status: str = "completed",
+) -> Optional[Dict[str, Any]]:
+    """Mark a test as consumed so it cannot be reused by another candidate."""
+    init_db()
+    if not (test_id or "").strip():
+        return None
+    final_status = (status or "completed").lower()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM tests WHERE UPPER(test_id) = UPPER(?)",
+            ((test_id or "").strip(),),
+        ).fetchone()
+        if not row:
+            return None
+        conn.execute(
+            """
+            UPDATE tests
+            SET status = ?, completed_by = ?, completed_session_id = ?,
+                completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+            WHERE test_id = ?
+            """,
+            (
+                final_status,
+                completed_by or "",
+                session_id or "",
+                row["test_id"],
+            ),
+        )
+    return get_test(test_id)
+
+
+def test_is_available(test: Optional[Dict[str, Any]], session_id: str = "") -> bool:
+    if not test:
+        return False
+    if test.get("available"):
+        return True
+    # A retry from the same test session is still allowed (e.g. idempotent
+    # finish requests), but another candidate cannot reuse a completed test.
+    return bool(
+        session_id
+        and (test.get("completed_session_id") or "") == session_id
+    )
+
 
 def upsert_draft(draft_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     """Store (or replace) a whiteboard draft. Returns the stored envelope."""

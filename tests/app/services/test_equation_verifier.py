@@ -90,3 +90,32 @@ def test_resolve_vcaa_worked_solution_dispatches_by_form_across_topics():
     assert pdf_res is not None
     assert pdf_res.verified_answer_latex == "1"
     assert any(step.startswith("Fundamental Theorem —") for step in pdf_res.vcaa_steps)
+
+
+def test_build_implicit_differentiation_vcaa_steps_and_dispatch():
+    from app.services.equation_verifier import (
+        build_implicit_differentiation_vcaa_steps,
+        resolve_vcaa_worked_solution,
+    )
+    from app.services.math_validator import parse_sympy
+
+    assert build_implicit_differentiation_vcaa_steps("x^2 = 4") is None
+    assert build_implicit_differentiation_vcaa_steps(r"x^2 + y = 1,\ x \in [0, 1]") is None
+    assert build_implicit_differentiation_vcaa_steps("x^2 = 7 + 0*y") is None
+
+    res = resolve_vcaa_worked_solution(
+        question_latex="x^2 + xy + y^3 = 7",
+        question_text="Differentiate implicitly to find dy/dx.",
+        topic_slug="differentiation",
+    )
+    assert res is not None
+    assert any(step.startswith("Differentiate Implicitly —") for step in res.vcaa_steps)
+    assert any(step.startswith("Collect dy/dx Terms —") for step in res.vcaa_steps)
+    assert any(step.startswith("Isolate dy/dx —") for step in res.vcaa_steps)
+    assert res.vcaa_steps[-1].startswith("Answer —")
+
+    x, y = sp.symbols("x y")
+    expected = -(2 * x + y) / (x + 3 * y**2)
+    parsed = parse_sympy(res.verified_answer_latex)
+    assert parsed is not None
+    assert sp.simplify(parsed - expected) == 0

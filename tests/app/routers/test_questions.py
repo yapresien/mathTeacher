@@ -141,3 +141,31 @@ def test_vcaa_worked_solution_hints_only_omits_final_answer():
     assert body["exact_answer_latex"] == ""
     assert len(body["steps"]) >= 2
     assert not any(step.startswith("Answer —") for step in body["steps"])
+
+
+def test_filter_hint_steps_strips_spoilers_and_computed_clauses():
+    from app.routers.questions import filter_hint_steps
+
+    raw = [
+        "",
+        r"Setup — Treat \(y\) as a function of \(x\): \(x^2 + xy + y^3 = 7\).",
+        r"Chain Rule — Differentiate outer then inner. This gives \(\frac{dy}{dx} = 6x\cos(3x^2)\).",
+        r"Collect dy/dx Terms — Move non-derivative terms to the RHS: \((x + 3y^2)\frac{dy}{dx} = -(2x + y)\).",
+        r"Isolate dy/dx — Divide both sides: \(\frac{dy}{dx} = -\frac{2x + y}{x + 3y^2}\).",
+        r"Evaluate Bounds — Compute endpoints: \(1 - 0 = 1\).",
+        r"Simplify — Collect like terms: \(2x\).",
+        r"Answer — Final line: \(-\frac{2x + y}{x + 3y^2}\).",
+        r"Answer: \(42\)",
+        "Check domain restrictions before concluding",
+    ]
+    hints = filter_hint_steps(raw)
+    assert hints == [
+        r"Setup — Treat \(y\) as a function of \(x\).",
+        "Chain Rule — Differentiate outer then inner.",
+        "Collect dy/dx Terms — Move non-derivative terms to the RHS.",
+        "Hint — Check domain restrictions before concluding.",
+    ]
+    joined = " ".join(hints)
+    assert r"6x\cos" not in joined
+    assert "-(2x + y)" not in joined
+    assert "42" not in joined

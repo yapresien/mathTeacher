@@ -226,9 +226,13 @@ window.__wbIsExamMode = function () {
     }, 100);
 
     try {
-      if (typeof window.__wbSessionTakeNextQuestion === "function") {
+      const seriesMode = typeof window.__wbSessionUsesSeries === "function"
+        ? window.__wbSessionUsesSeries()
+        : (typeof window.__wbIsExamMode === "function" && window.__wbIsExamMode());
+      if (seriesMode && typeof window.__wbSessionTakeNextQuestion === "function") {
         await window.__wbSessionTakeNextQuestion();
       } else {
+        // Practice: generate exactly one fresh question per Next click.
         const fd = new FormData();
         fd.append("topic", document.getElementById("topicSelect").value);
         const trackEl = document.getElementById("trackSelect");

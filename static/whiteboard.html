@@ -6,7 +6,7 @@
   <title>Whiteboard — Live Session</title>
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
-  <link rel="stylesheet" href="/static/whiteboard.css?v=54">
+  <link rel="stylesheet" href="/static/whiteboard.css?v=57">
 
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
@@ -102,8 +102,11 @@
         <select id="sessionQuestionSelect" class="session-question-select" title="Jump to question" aria-label="Jump to question" hidden></select>
         <span id="sessionProgress" class="session-progress">0 / 10</span>
         <span id="sessionTimer" class="session-timer" hidden></span>
+        <span id="sessionTestId" class="session-test-id" hidden></span>
         <button type="button" id="sessionReattemptBtn" class="session-action" hidden>↻ Reattempt</button>
+        <button type="button" id="sessionGiveUpBtn" class="session-action giveup" hidden>Give Up</button>
         <button type="button" id="sessionFinishBtn" class="session-action finish" hidden>Finish Test</button>
+        <button type="button" id="sessionDashboardBtn" class="session-action dashboard" hidden>Dashboard</button>
       </span>
       <span id="sheetModeNote" class="sheet-mode-note">Main sheet · submitted</span>
       <button type="button" id="backToMainBtn" class="sheet-action hidden">← Back to Main</button>
@@ -208,8 +211,8 @@
 
   <script src="/static/whiteboard.js?v=49"></script>
   <script src="/static/math-ui.js?v=25"></script>
-  <script src="/static/session-mode.js?v=8"></script>
-  <script src="/static/whiteboard-app.js?v=67"></script>
+  <script src="/static/session-mode.js?v=13"></script>
+  <script src="/static/whiteboard-app.js?v=69"></script>
   <script>
     (function () {
       const rail = document.getElementById('sideToolbar');

@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from app.routers import drafts, history, questions, validation
+from app.routers import drafts, history, questions, tests, validation
 
 app = FastAPI(title="MathMentor AI — VCE & AP Calculus Platform")
 
@@ -39,3 +39,4 @@ app.include_router(validation.router)
 app.include_router(history.router)
 app.include_router(questions.router)
 app.include_router(drafts.router)
+app.include_router(tests.router)
