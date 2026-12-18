@@ -1,0 +1,16 @@
+{
+  "pack_id": "vce-2023-2027",
+  "board": "VCE",
+  "version": "1.1.0",
+  "schema_version": 1,
+  "extends": null,
+  "effective_years": [2023, 2027],
+  "status": "active",
+  "precision_mode": "EXACT",
+  "exam_tiers": ["Exam 1 (Tech-Free)", "Exam 2 (Tech-Active)"],
+  "notation_rules": [
+    "Always write natural logarithms as \\log_e(x), never \\ln(x).",
+    "Use exact surds, \\pi, and fractions.",
+    "Write inverse trig as \\sin^{-1}(x)."
+  ]
+}

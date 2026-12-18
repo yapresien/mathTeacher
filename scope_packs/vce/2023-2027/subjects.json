@@ -1,0 +1,52 @@
+{
+  "methods": {
+     "display_name": "Mathematical Methods Units 3 & 4",
+     "topics": {
+        "functions_and_graphs": {
+           "display_name": "Functions and Graphs",
+           "forbidden_patterns": ["\\\\ln\\("],
+           "allowed_blueprints": ["maximal_domain", "inverse_function", "asymptotes", "transformations"]
+        },
+        "exponentials_logs_and_trig": {
+           "display_name": "Exponential, Logarithmic and Circular Functions",
+           "forbidden_patterns": ["\\\\ln\\("],
+           "allowed_blueprints": ["exponential_equations", "logarithmic_equations", "trig_equations", "amplitude_period"]
+        },
+        "differentiation": {
+           "display_name": "Calculus - Differentiation & Applications",
+           "forbidden_patterns": ["\\\\ln\\("],
+           "allowed_blueprints": ["chain_rule", "product_rule", "quotient_rule", "gradient_at_point", "tangent_line", "optimisation"]
+        },
+        "integration": {
+           "display_name": "Calculus - Integration & Antiderivatives",
+           "forbidden_patterns": ["\\\\ln\\("],
+           "allowed_blueprints": ["antiderivative", "definite_integral", "area_under_curve", "average_value"]
+        },
+        "probability_and_statistics": {
+           "display_name": "Probability and Statistics",
+           "forbidden_patterns": [],
+           "allowed_blueprints": ["binomial_distribution", "normal_distribution", "pdf_expectation", "sample_proportion"]
+        }
+     }
+  },
+  "specialist": {
+     "display_name": "Specialist Mathematics Units 3 & 4",
+     "topics": {
+        "logic_and_proof": {
+           "display_name": "Proof, Logic and Complex Numbers",
+           "forbidden_patterns": ["\\\\ln\\("],
+           "allowed_blueprints": ["polar_form_cis", "de_moivre", "nth_roots", "partial_fractions"]
+        },
+        "vectors": {
+           "display_name": "Vectors and Mechanics",
+           "forbidden_patterns": [],
+           "allowed_blueprints": ["vector_operations", "scalar_product", "velocity_acceleration", "statics_constant_force"]
+        },
+        "calculus": {
+           "display_name": "Advanced Calculus & Differential Equations",
+           "forbidden_patterns": ["\\\\ln\\("],
+           "allowed_blueprints": ["implicit_relation", "inverse_circular_trig", "parametric_derivative", "separable_differential_equation", "integration_by_parts"]
+        }
+     }
+  }
+}
