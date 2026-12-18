@@ -1,11 +1,12 @@
 /* =========================================================================
    whiteboard.js — two-layer canvas (paper + transparent ink/text).
    Exposes window.Whiteboard with:
-     getCroppedJpeg(quality) -> Promise<Blob|null>  (main-sheet ink bounds)
+     getCroppedJpeg(quality) -> Promise<Blob|null>  (handwritten Main-sheet ink only;
+                                                     copied question text is excluded)
      clear()                 -> void
      setPaper(style)         -> void
      isEmpty()               -> boolean
-     addText(text, x, y)     -> void
+     addText(text, x, y, size, options) -> void
      setZoom(z) / getZoom()  -> view zoom (sheet display width multiplier)
      getLogicalSize()        -> {width, height} in logical coords
      getInkBounds()          -> logical bounds of visible ink, or null
@@ -164,60 +165,79 @@
     paintPaper();
   }
 
-  function applyOpStyle(op) {
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = op.size;
+  function applyOpStyle(op, targetCtx) {
+    const c = targetCtx || ctx;
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+    c.lineWidth = op.size;
     if (op.erase) {
-      ctx.globalCompositeOperation = 'destination-out';
-      ctx.strokeStyle = 'rgba(0,0,0,1)';
-      ctx.fillStyle = 'rgba(0,0,0,1)';
+      c.globalCompositeOperation = 'destination-out';
+      c.strokeStyle = 'rgba(0,0,0,1)';
+      c.fillStyle = 'rgba(0,0,0,1)';
     } else {
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.strokeStyle = op.color;
-      ctx.fillStyle = op.color;
+      c.globalCompositeOperation = 'source-over';
+      c.strokeStyle = op.color;
+      c.fillStyle = op.color;
     }
   }
 
-  function drawTextOp(op) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = op.color;
-    ctx.font = `${op.fontSize}px system-ui, 'Segoe UI', Roboto, sans-serif`;
-    ctx.textBaseline = 'top';
-    ctx.fillText(op.text, op.x, op.y);
-    ctx.restore();
+  function drawTextOp(op, targetCtx) {
+    const c = targetCtx || ctx;
+    c.save();
+    c.globalCompositeOperation = 'source-over';
+    // Optional solid card behind question text (e.g. black box + green ink).
+    if (op.background) {
+      const bg = op.backgroundBounds || {};
+      const pad = typeof op.backgroundPadding === 'number' ? op.backgroundPadding : 0;
+      const bx = typeof bg.x === 'number' ? bg.x : op.x - pad;
+      const by = typeof bg.y === 'number' ? bg.y : op.y - pad;
+      const bw = typeof bg.w === 'number'
+        ? bg.w
+        : measureTextWidth(op.text, op.fontSize || 22) + pad * 2;
+      const bh = typeof bg.h === 'number' ? bg.h : (op.fontSize || 22) + pad * 2;
+      c.fillStyle = op.background;
+      c.fillRect(bx, by, bw, bh);
+    }
+    c.fillStyle = op.color;
+    c.font = `${op.fontSize}px system-ui, 'Segoe UI', Roboto, sans-serif`;
+    c.textBaseline = 'top';
+    c.fillText(op.text, op.x, op.y);
+    c.restore();
   }
 
-  function drawStrokeOp(op) {
+  function drawStrokeOp(op, targetCtx) {
     const pts = op.points;
     if (!pts || pts.length === 0) return;
-    ctx.save();
-    applyOpStyle(op);
+    const c = targetCtx || ctx;
+    c.save();
+    applyOpStyle(op, c);
     if (pts.length === 1) {
-      ctx.beginPath();
-      ctx.arc(pts[0].x, pts[0].y, op.size / 2, 0, Math.PI * 2);
-      ctx.fill();
+      c.beginPath();
+      c.arc(pts[0].x, pts[0].y, op.size / 2, 0, Math.PI * 2);
+      c.fill();
     } else {
       // Midpoint quadratics keep the line smooth and remove pen jitter.
-      ctx.beginPath();
-      ctx.moveTo(pts[0].x, pts[0].y);
+      c.beginPath();
+      c.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length - 1; i++) {
         const mx = (pts[i].x + pts[i + 1].x) / 2;
         const my = (pts[i].y + pts[i + 1].y) / 2;
-        ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+        c.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
       }
       const last = pts[pts.length - 1];
-      ctx.lineTo(last.x, last.y);
-      ctx.stroke();
+      c.lineTo(last.x, last.y);
+      c.stroke();
     }
-    ctx.restore();
+    c.restore();
   }
 
-  function drawOp(op) {
-    if (op.type === 'group') { (op.ops || []).forEach(drawOp); return; }
-    if (op.type === 'text') drawTextOp(op);
-    else drawStrokeOp(op);
+  function drawOp(op, targetCtx) {
+    if (op.type === 'group') {
+      (op.ops || []).forEach(function (child) { drawOp(child, targetCtx); });
+      return;
+    }
+    if (op.type === 'text') drawTextOp(op, targetCtx);
+    else drawStrokeOp(op, targetCtx);
   }
 
   function redrawInk() {
@@ -491,6 +511,72 @@
   }
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('dragstart', e => e.preventDefault());
+
+  // Drag a question from the problem pane (or a test question card) onto the
+  // sheet to insert its text exactly where it is dropped.
+  function dragHasText(dt) {
+    if (!dt) return false;
+    const types = Array.prototype.slice.call(dt.types || []);
+    return types.indexOf('application/x-mm-question') !== -1 ||
+      types.indexOf('text/plain') !== -1;
+  }
+
+  function droppedQuestionText(dt) {
+    if (!dt) return '';
+    try {
+      const raw = dt.getData('application/x-mm-question');
+      if (raw) {
+        const payload = JSON.parse(raw);
+        if (payload && typeof payload.text === 'string') return payload.text;
+      }
+    } catch (_) {}
+    try {
+      return dt.getData('text/plain') || '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function setQuestionDropHover(on) {
+    document.body.classList.toggle('mm-question-drop-hover', !!on);
+  }
+
+  canvas.addEventListener('dragover', function (e) {
+    if (!dragHasText(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    setQuestionDropHover(true);
+  });
+  canvas.addEventListener('dragleave', function (e) {
+    if (e.target === canvas) setQuestionDropHover(false);
+  });
+  canvas.addEventListener('drop', function (e) {
+    if (!dragHasText(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setQuestionDropHover(false);
+    const text = droppedQuestionText(e.dataTransfer);
+    if (!text) return;
+    // Dropped questions always land at the top-left of the Main sheet,
+    // regardless of where the pointer was released (or which rough sheet is
+    // currently open).
+    if (typeof window.__wbEnsureMainActive === "function") {
+      window.__wbEnsureMainActive();
+    }
+    addText(text, 20, 20, 22, {
+      color: '#4ade80',
+      background: '#000000',
+      padding: 12,
+      excludeFromSubmission: true
+    });
+    if (sheetScroll) {
+      sheetScroll.scrollLeft = 0;
+      sheetScroll.scrollTop = 0;
+    }
+  });
+  window.addEventListener('dragend', function () {
+    setQuestionDropHover(false);
+  });
   let panning = false;
   let panStartX = 0;
   let panStartY = 0;
@@ -709,24 +795,163 @@
   if (redoBtn) redoBtn.addEventListener('click', redo);
   if (paperSelect) paperSelect.addEventListener('change', e => setPaper(e.target.value));
 
-  function addText(text, x, y, fontSize = 22) {
-    const clean = String(text || '').trim();
-    if (!clean) return;
-    const op = { type: 'text', text: clean, x, y, color: currentColor, fontSize };
-    drawTextOp(op);
-    commitOp(op);
-    ensureSizeFor(x + clean.length * fontSize * 0.6, y + fontSize * 1.5);
+  function textFont(fontSize) {
+    return `${fontSize}px system-ui, 'Segoe UI', Roboto, sans-serif`;
   }
 
-  function cropBounds() {
+  function measureTextWidth(text, fontSize) {
+    ctx.save();
+    ctx.font = textFont(fontSize);
+    const width = ctx.measureText(String(text || '')).width;
+    ctx.restore();
+    return width;
+  }
+
+  function wrapTextLines(text, fontSize, maxWidth) {
+    const lines = [];
+    String(text || '').replace(/\r/g, '').split('\n').forEach(function (paragraph) {
+      const cleanParagraph = paragraph.replace(/\s+$/g, '');
+      if (!cleanParagraph.trim()) {
+        lines.push('');
+        return;
+      }
+      let line = '';
+      cleanParagraph.split(/\s+/).forEach(function (word) {
+        const candidate = line ? line + ' ' + word : word;
+        if (line && measureTextWidth(candidate, fontSize) > maxWidth) {
+          lines.push(line);
+          line = word;
+        } else {
+          line = candidate;
+        }
+      });
+      if (line) lines.push(line);
+    });
+    return lines;
+  }
+
+  function addText(text, x, y, fontSize = 22, options = null) {
+    const clean = String(text || '').replace(/\r/g, '').trim();
+    if (!clean) return;
+    const opts = options || {};
+    const textColor = opts.color || currentColor;
+    const background = opts.background || null;
+    const excludeFromSubmission = opts.excludeFromSubmission === true;
+    const pad = background
+      ? (typeof opts.padding === 'number' ? opts.padding : 12)
+      : 0;
+    const maxWidth = Math.max(220, Math.min(logicalWidth - x - 28 - pad * 2, 620));
+    const lines = wrapTextLines(clean, fontSize, maxWidth);
+    if (!lines.length) return;
+    const lineHeight = fontSize * 1.38;
+    let widest = 0;
+    lines.forEach(function (line) {
+      if (line) widest = Math.max(widest, measureTextWidth(line, fontSize));
+    });
+    if (!widest) return;
+    const blockWidth = widest + pad * 2;
+    const textOps = [];
+    lines.forEach(function (line, i) {
+      const lineTop = y + i * lineHeight;
+      const op = {
+        type: 'text',
+        text: line || ' ',
+        x: x,
+        y: lineTop,
+        color: textColor,
+        fontSize: fontSize
+      };
+      if (excludeFromSubmission) op.excludeFromSubmission = true;
+      if (background) {
+        let bgY;
+        let bgH;
+        if (lines.length === 1) {
+          bgY = y - pad;
+          bgH = lineHeight + pad * 2;
+        } else if (i === 0) {
+          bgY = y - pad;
+          bgH = lineHeight + pad;
+        } else if (i === lines.length - 1) {
+          bgY = lineTop;
+          bgH = lineHeight + pad;
+        } else {
+          bgY = lineTop;
+          bgH = lineHeight;
+        }
+        op.background = background;
+        op.backgroundPadding = pad;
+        op.backgroundBounds = {
+          x: x - pad,
+          y: bgY,
+          w: blockWidth,
+          h: bgH
+        };
+      }
+      textOps.push(op);
+    });
+    if (!textOps.length) return;
+    if (textOps.length === 1) {
+      drawTextOp(textOps[0]);
+      commitOp(textOps[0]);
+    } else {
+      // Keep a wrapped question as one undoable operation.
+      const group = { type: 'group', ops: textOps };
+      textOps.forEach(function (op) { drawTextOp(op); });
+      commitOp(group);
+    }
+    ensureSizeFor(
+      x + widest + pad * 2 + 28,
+      y + lines.length * lineHeight + pad * 2 + 18
+    );
+  }
+
+  function isExcludedFromSubmission(op) {
+    // Text on the sheet is the copied question card (reference material), not
+    // handwriting. Exclude it from OCR/evaluation captures. The explicit flag
+    // also keeps older persisted copies identifiable.
+    return !!(op && op.type === 'text');
+  }
+
+  function hasSubmissionOpsIn(opList) {
+    return (opList || []).some(function (op) {
+      if (!op) return false;
+      if (op.type === 'group') return hasSubmissionOpsIn(op.ops || []);
+      return !isExcludedFromSubmission(op);
+    });
+  }
+
+  function hasSubmissionOps() {
+    return hasSubmissionOpsIn(ops);
+  }
+
+  function hasExcludedOpsIn(opList) {
+    return (opList || []).some(function (op) {
+      if (!op) return false;
+      if (op.type === 'group') return hasExcludedOpsIn(op.ops || []);
+      return isExcludedFromSubmission(op);
+    });
+  }
+
+  function drawCaptureOp(op, targetCtx) {
+    if (!op || isExcludedFromSubmission(op)) return;
+    if (op.type === 'group') {
+      (op.ops || []).forEach(function (child) { drawCaptureOp(child, targetCtx); });
+      return;
+    }
+    drawOp(op, targetCtx);
+  }
+
+  function cropBounds(sourceCanvas) {
+    const src = sourceCanvas || canvas;
+    const srcCtx = src === canvas ? ctx : src.getContext('2d');
     let data;
     try {
-      data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      data = srcCtx.getImageData(0, 0, src.width, src.height);
     } catch (e) {
       return null;
     }
-    const w = canvas.width;
-    const h = canvas.height;
+    const w = src.width;
+    const h = src.height;
     let minX = w, minY = h, maxX = -1, maxY = -1;
     for (let y = 0; y < h; y += 2) {
       for (let x = 0; x < w; x += 2) {
@@ -750,7 +975,21 @@
   function getCroppedJpeg(quality) {
     quality = typeof quality === 'number' ? quality : 0.85;
     return new Promise((resolve) => {
-      const b = cropBounds();
+      // Evaluation captures only the handwritten solution. Copied question
+      // cards are reference material, so render submission-eligible ops onto a
+      // clean transparent layer and crop to those strokes only.
+      let sourceCanvas = canvas;
+      if (hasExcludedOpsIn(ops)) {
+        const layer = document.createElement('canvas');
+        layer.width = canvas.width;
+        layer.height = canvas.height;
+        const lctx = layer.getContext('2d');
+        lctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+        ops.forEach(function (op) { drawCaptureOp(op, lctx); });
+        sourceCanvas = layer;
+      }
+
+      const b = cropBounds(sourceCanvas);
       if (!b) {
         resolve(null);
         return;
@@ -764,7 +1003,7 @@
 
       octx.fillStyle = BOARD_COLOR;
       octx.fillRect(0, 0, cw, ch);
-      octx.drawImage(canvas, minX, minY, cw, ch, 0, 0, cw, ch);
+      octx.drawImage(sourceCanvas, minX, minY, cw, ch, 0, 0, cw, ch);
 
       out.toBlob((blob) => resolve(blob), 'image/jpeg', quality);
     });
@@ -1066,6 +1305,8 @@
     getCroppedJpeg, clear, setPaper, isEmpty, addText,
     setZoom, getZoom,
     getLogicalSize, getInkBounds: inkLogicalBounds,
+    hasSubmissionInk: hasSubmissionOps,
+    opsHaveSubmissionInk: hasSubmissionOpsIn,
     copyOpsInRect, opsBounds, appendCopyGroup,
     serializeState, restoreState,
     undoClear, hasLastCleared,

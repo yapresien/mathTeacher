@@ -22,6 +22,7 @@ def test_create_get_and_complete_test_paper(client):
     assert paper["mode"] == "sac"
     assert paper["topic"] == "differentiation"
     assert paper["track"] == "METHODS"
+    assert paper["target_sub_skill"] == ""
     assert paper["total"] == 10
     assert paper["available"] is True
     assert len(paper["questions"]) == 10
@@ -207,3 +208,19 @@ def test_first_saved_answer_reserves_paper_for_that_session_only(
     assert finish.status_code == 200, finish.text
     assert finish.json()["total"] == 1
     assert client.get(f"/tests/{test_id}").json()["status"] == "completed"
+
+
+def test_test_paper_persists_target_sub_skill(client):
+    paper = _create_paper(
+        client,
+        mode="mock_exam",
+        topic="exponentials_logs_and_trig",
+        track="SPECIALIST",
+        target_sub_skill="linear_trig_combination",
+    )
+    assert paper["target_sub_skill"] == "linear_trig_combination"
+    assert paper["mode"] == "mock_exam"
+    assert paper["topic"] == "exponentials_logs_and_trig"
+    assert paper["track"] == "SPECIALIST"
+    fetched = client.get(f"/tests/{paper['test_id']}").json()
+    assert fetched["target_sub_skill"] == "linear_trig_combination"

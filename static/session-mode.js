@@ -105,9 +105,25 @@
     return [
       currentMode(),
       val("topicSelect"),
+      val("subtopicSelect"),
       val("trackSelect"),
       val("examTypeSelect"),
     ].join("|");
+  }
+
+  function syncSubtopicSelect(selected) {
+    const subEl = el("subtopicSelect");
+    if (!subEl) return;
+    const topicEl = el("topicSelect");
+    const trackEl = el("trackSelect");
+    if (typeof window.MM_populateSubtopicSelect === "function") {
+      window.MM_populateSubtopicSelect(
+        subEl,
+        topicEl ? topicEl.value : "differentiation",
+        trackEl ? trackEl.value : "METHODS",
+        selected == null ? "" : selected
+      );
+    }
   }
 
   function formatClock(ms) {
@@ -145,7 +161,7 @@
   }
 
   function lockScope(lock) {
-    ["topicSelect", "trackSelect", "sessionModeSelect", "examTypeSelect"].forEach(function (id) {
+    ["topicSelect", "subtopicSelect", "trackSelect", "sessionModeSelect", "examTypeSelect"].forEach(function (id) {
       const node = el(id);
       if (!node) return;
       node.disabled = !!lock;
@@ -364,7 +380,9 @@
       topic: val("topicSelect"),
       track: val("trackSelect"),
       examType: val("examTypeSelect"),
-      targetSkill: mode === "drill" ? urlSkill : "",
+      targetSkill: (mode === "drill" || isTestMode(mode))
+        ? (val("subtopicSelect") || urlSkill)
+        : "",
       questions: questions,
       signatures: new Set(),
       currentIndex: 0,
@@ -582,6 +600,42 @@
       }
       card.appendChild(preview);
 
+      // Test question cards double as drag sources: dropping one on the
+      // sheet copies that question's content without changing the current
+      // question or submitting anything.
+      card.setAttribute("draggable", "true");
+      card.title = "Drag onto the sheet to copy this question";
+      card.addEventListener("dragstart", function (ev) {
+        let text = "";
+        if (slot.data && typeof window.__wbQuestionCopyText === "function") {
+          text = window.__wbQuestionCopyText(slot.data);
+        }
+        if (!text) {
+          text = (preview.innerText || preview.textContent || "").trim();
+        }
+        if (!text) {
+          ev.preventDefault();
+          return;
+        }
+        try {
+          ev.dataTransfer.effectAllowed = "copy";
+          ev.dataTransfer.setData(
+            "application/x-mm-question",
+            JSON.stringify({ text: text })
+          );
+          ev.dataTransfer.setData("text/plain", text);
+        } catch (_) {}
+        document.body.classList.add("mm-question-dragging");
+        card.classList.add("mm-question-dragging");
+        if (window.__wbSessionToast) {
+          window.__wbSessionToast("Drop the question on the sheet to copy it.");
+        }
+      });
+      card.addEventListener("dragend", function () {
+        document.body.classList.remove("mm-question-dragging");
+        card.classList.remove("mm-question-dragging");
+      });
+
       card.addEventListener("click", function (ev) {
         ev.preventDefault();
         if (typeof window.__wbSessionGoToQuestion === "function") {
@@ -728,6 +782,8 @@
     if (!bootParams.get("exam_type") && snap.examType && el("examTypeSelect")) {
       el("examTypeSelect").value = snap.examType;
     }
+    const bootSkill = (bootParams.get("skill") || "").trim();
+    syncSubtopicSelect(bootSkill || snap.targetSkill || "");
   }
 
   function restoreActiveSeriesSnapshot() {
@@ -823,7 +879,11 @@
       }
       render();
       if (wasStarted) {
-        toast("Resumed active " + configFor(restored.mode).label + " at Q" + (restored.currentIndex + 1) + ".");
+        if (restored.expired) {
+          toast("Time is up — click Finish Test to evaluate your saved answers.");
+        } else {
+          toast("Resumed active " + configFor(restored.mode).label + " at Q" + (restored.currentIndex + 1) + ".");
+        }
       } else {
         toast("Resumed test preparation — cached questions were kept.");
       }
@@ -1613,17 +1673,22 @@
     const track = bootParams.get("track");
     const mode = bootParams.get("mode");
     const examType = bootParams.get("exam_type");
+    const skill = (bootParams.get("skill") || "").trim();
     if (topic && el("topicSelect")) el("topicSelect").value = topic;
     if (track && el("trackSelect")) el("trackSelect").value = track;
     if (mode && el("sessionModeSelect")) el("sessionModeSelect").value = mode;
     if (examType && el("examTypeSelect")) el("examTypeSelect").value = examType;
+    syncSubtopicSelect(skill);
   }
 
   function wire() {
-    ["sessionModeSelect", "topicSelect", "trackSelect", "examTypeSelect"].forEach(function (id) {
+    ["sessionModeSelect", "topicSelect", "subtopicSelect", "trackSelect", "examTypeSelect"].forEach(function (id) {
       const node = el(id);
       if (!node) return;
       node.addEventListener("change", function () {
+        if (id === "topicSelect" || id === "trackSelect") {
+          syncSubtopicSelect("");
+        }
         if (!usesSeries(currentMode())) {
           // Switching to Practice restores the original single-question flow
           // (one generation per Next Question).
@@ -1762,6 +1827,7 @@
     const explicitMismatch =
       (bootParams.get("mode") && bootParams.get("mode").toLowerCase() !== snap.mode) ||
       (bootParams.get("topic") && bootParams.get("topic") !== snap.topic) ||
+      (bootParams.get("skill") && bootParams.get("skill") !== (snap.targetSkill || "")) ||
       (bootParams.get("track") && bootParams.get("track") !== snap.track);
     if (explicitMismatch) return;
     applySnapshotToSelects(snap);

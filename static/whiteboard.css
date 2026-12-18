@@ -1472,3 +1472,33 @@ body.mm-session-mock .session-finish-score {
   background: #eff6ff;
   color: #1e3a8a;
 }
+
+/* ---------- Drag a question from the problem pane onto the sheet ---------- */
+.question-box[draggable="true"],
+.session-q-card[draggable="true"] {
+  cursor: grab;
+}
+.question-box[draggable="true"]:active,
+.session-q-card[draggable="true"]:active {
+  cursor: grabbing;
+}
+.question-box.mm-question-dragging,
+.session-q-card.mm-question-dragging {
+  opacity: 0.55;
+}
+body.mm-question-drop-hover .sheet {
+  outline: 3px dashed #2563eb;
+  outline-offset: 5px;
+}
+body.mm-question-drop-hover #boardCanvas {
+  cursor: copy;
+}
+body.mm-session-exam.mm-question-drop-hover .sheet {
+  outline-color: #fbbf24;
+}
+
+/* Keep the in-session topic / subtopic scope selects compact on desktop. */
+.topbar #topicSelect,
+.topbar #subtopicSelect {
+  max-width: 230px;
+}

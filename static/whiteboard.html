@@ -6,11 +6,11 @@
   <title>Whiteboard — Live Session</title>
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
-  <link rel="stylesheet" href="/static/whiteboard.css?v=57">
+  <link rel="stylesheet" href="/static/whiteboard.css?v=59">
 
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
-  <link rel="stylesheet" href="/static/split-makeover.css?v=21">
+  <link rel="stylesheet" href="/static/split-makeover.css?v=22">
 </head>
 <body>
   <div id="actionToast" class="action-toast hidden" role="status" aria-live="polite"></div>
@@ -25,6 +25,7 @@
       <option value="integration">Integration</option>
       <option value="probability_and_statistics">Probability &amp; Statistics</option>
     </select>
+    <select id="subtopicSelect" title="Subtopic"><option value="">All Subtopics</option></select>
     <select id="trackSelect" title="Subject Track"><option value="METHODS">Methods</option><option value="SPECIALIST">Specialist</option></select>
     <select id="sessionModeSelect" title="Session Mode"><option value="practice">Practice</option><option value="drill">Drill Test</option><option value="sac">SAC Test</option><option value="mock_exam">Mock Exam</option></select>
     <button id="historyBtn" type="button" title="View Past Submissions">History</button>
@@ -209,10 +210,11 @@
     </div>
   </div>
 
-  <script src="/static/whiteboard.js?v=49"></script>
+  <script src="/static/whiteboard.js?v=53"></script>
   <script src="/static/math-ui.js?v=25"></script>
-  <script src="/static/session-mode.js?v=13"></script>
-  <script src="/static/whiteboard-app.js?v=69"></script>
+  <script src="/static/topic-catalog.js?v=1"></script>
+  <script src="/static/session-mode.js?v=15"></script>
+  <script src="/static/whiteboard-app.js?v=78"></script>
   <script>
     (function () {
       const rail = document.getElementById('sideToolbar');
@@ -233,6 +235,6 @@
   <script src="/static/right-pane.js?v=26"></script>
 <script src="/static/history.js?v=44"></script>
 
-  <script src="/static/split-makeover.js?v=19"></script>
+  <script src="/static/split-makeover.js?v=20"></script>
 </body>
 </html>

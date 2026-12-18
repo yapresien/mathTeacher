@@ -215,6 +215,425 @@ window.__wbIsExamMode = function () {
   }
   window.__wbDisplayQuestion = displayGeneratedQuestion;
 
+  // Turn a LaTeX expression into readable mathematical plain text for the
+  // canvas. The whiteboard stores text, not HTML, so KaTeX markup cannot be
+  // pasted directly; convert the common VCE notation into proper Unicode
+  // maths (superscripts, subscripts, fractions, roots, symbols) instead.
+  function readableLatex(raw) {
+    const SUPERSCRIPT = {
+      "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶",
+      "7": "⁷", "8": "⁸", "9": "⁹", "+": "⁺", "-": "⁻", "=": "⁼",
+      "(": "⁽", ")": "⁾", "n": "ⁿ", "i": "ⁱ"
+    };
+    const SUBSCRIPT = {
+      "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄", "5": "₅", "6": "₆",
+      "7": "₇", "8": "₈", "9": "₉", "+": "₊", "-": "₋", "=": "₌",
+      "(": "₍", ")": "₎", "a": "ₐ", "e": "ₑ", "h": "ₕ", "i": "ᵢ",
+      "j": "ⱼ", "k": "ₖ", "l": "ₗ", "m": "ₘ", "n": "ₙ", "o": "ₒ",
+      "p": "ₚ", "r": "ᵣ", "s": "ₛ", "t": "ₜ", "u": "ᵤ", "v": "ᵥ", "x": "ₓ"
+    };
+    const GREEK = {
+      alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε",
+      varepsilon: "ε", zeta: "ζ", eta: "η", theta: "θ", vartheta: "ϑ",
+      iota: "ι", kappa: "κ", lambda: "λ", mu: "μ", nu: "ν", xi: "ξ",
+      pi: "π", rho: "ρ", sigma: "σ", tau: "τ", upsilon: "υ", phi: "φ",
+      varphi: "φ", chi: "χ", psi: "ψ", omega: "ω", Gamma: "Γ", Delta: "Δ",
+      Theta: "Θ", Lambda: "Λ", Xi: "Ξ", Pi: "Π", Sigma: "Σ", Phi: "Φ",
+      Psi: "Ψ", Omega: "Ω"
+    };
+    const SYMBOLS = {
+      times: "×", cdot: "·", div: "÷", pm: "±", mp: "∓",
+      le: "≤", leq: "≤", ge: "≥", geq: "≥", ne: "≠", neq: "≠",
+      approx: "≈", equiv: "≡", sim: "∼", cong: "≅", propto: "∝",
+      to: "→", rightarrow: "→", leftarrow: "←", leftrightarrow: "↔",
+      Rightarrow: "⇒", Leftarrow: "⇐", Leftrightarrow: "⇔",
+      implies: "⇒", iff: "⇔", infty: "∞", in: "∈", notin: "∉",
+      ni: "∋", subset: "⊂", subseteq: "⊆", supset: "⊃", supseteq: "⊇",
+      cup: "∪", cap: "∩", emptyset: "∅", varnothing: "∅",
+      forall: "∀", exists: "∃", therefore: "∴", because: "∵",
+      prime: "′", degree: "°", angle: "∠", perp: "⊥", parallel: "∥",
+      triangle: "△", square: "□", ldots: "…", cdots: "⋯", dots: "⋱",
+      langle: "⟨", rangle: "⟩", lfloor: "⌊", rfloor: "⌋",
+      lceil: "⌈", rceil: "⌉", lbrace: "{", rbrace: "}",
+      vert: "|", Vert: "‖", lvert: "|", rvert: "|", lVert: "‖", rVert: "‖",
+      backslash: "\\", setminus: "∖", oplus: "⊕", otimes: "⊗",
+      ast: "∗", star: "⋆", circ: "∘", bullet: "•", partial: "∂",
+      nabla: "∇", sum: "∑", prod: "∏", int: "∫", oint: "∮"
+    };
+    const FUNCTIONS = {
+      sin: "sin", cos: "cos", tan: "tan", sec: "sec", csc: "csc",
+      cot: "cot", sinh: "sinh", cosh: "cosh", tanh: "tanh",
+      arcsin: "arcsin", arccos: "arccos", arctan: "arctan",
+      log: "log", ln: "ln", lg: "lg", exp: "exp", lim: "lim",
+      max: "max", min: "min", sup: "sup", inf: "inf", det: "det",
+      gcd: "gcd", lcm: "lcm", deg: "deg", dim: "dim", ker: "ker",
+      arg: "arg", Pr: "Pr"
+    };
+
+    let src = String(raw || "");
+    let i = 0;
+
+    function skipSpaces() {
+      while (i < src.length && /\s/.test(src[i])) i++;
+    }
+
+    function mapScript(text, table, marker) {
+      const value = String(text || "").trim();
+      if (!value) return "";
+      let out = "";
+      for (const ch of value) {
+        if (table[ch] !== undefined) out += table[ch];
+        else return marker + "(" + value + ")";
+      }
+      return out;
+    }
+
+    function readCommandName() {
+      if (i >= src.length) return "";
+      if (/[A-Za-z]/.test(src[i])) {
+        const start = i;
+        while (i < src.length && /[A-Za-z]/.test(src[i])) i++;
+        return src.slice(start, i);
+      }
+      return src[i++];
+    }
+
+    function parseFragment(text) {
+      const savedSrc = src;
+      const savedI = i;
+      src = String(text || "");
+      i = 0;
+      const out = parseUntil("");
+      src = savedSrc;
+      i = savedI;
+      return out;
+    }
+
+    function parseUntil(stop) {
+      let out = "";
+      while (i < src.length) {
+        if (stop && src[i] === stop) {
+          i++;
+          break;
+        }
+        const ch = src[i];
+        if (ch === "^" || ch === "_") {
+          i++;
+          const arg = parseArgument();
+          out += ch === "^"
+            ? mapScript(arg, SUPERSCRIPT, "^")
+            : mapScript(arg, SUBSCRIPT, "_");
+          continue;
+        }
+        if (ch === "\\") {
+          i++;
+          if (i < src.length && !/[A-Za-z]/.test(src[i])) {
+            const single = src[i++];
+            if (single === "\\") out += "\n";
+            else out += parseCommand(single);
+            continue;
+          }
+          out += parseCommand(readCommandName());
+          continue;
+        }
+        if (ch === "{") {
+          i++;
+          out += parseUntil("}");
+          continue;
+        }
+        if (ch === "}") {
+          i++;
+          break;
+        }
+        if (ch === "&" || ch === "~") {
+          i++;
+          out += " ";
+          continue;
+        }
+        out += ch;
+        i++;
+      }
+      return out;
+    }
+
+    function parseArgument() {
+      skipSpaces();
+      if (i >= src.length) return "";
+      if (src[i] === "{") {
+        i++;
+        return parseUntil("}");
+      }
+      return parseAtom();
+    }
+
+    function parseAtom() {
+      skipSpaces();
+      if (i >= src.length) return "";
+      const ch = src[i];
+      if (ch === "\\") {
+        i++;
+        if (i < src.length && !/[A-Za-z]/.test(src[i])) {
+          const single = src[i++];
+          if (single === "\\") return "\n";
+          return parseCommand(single);
+        }
+        return parseCommand(readCommandName());
+      }
+      if (ch === "{") {
+        i++;
+        return parseUntil("}");
+      }
+      if (ch === "^" || ch === "_") {
+        i++;
+        const arg = parseArgument();
+        return ch === "^"
+          ? mapScript(arg, SUPERSCRIPT, "^")
+          : mapScript(arg, SUBSCRIPT, "_");
+      }
+      i++;
+      return ch;
+    }
+
+    function readDelimiter() {
+      skipSpaces();
+      if (i >= src.length) return "";
+      if (src[i] === "\\") {
+        i++;
+        if (i < src.length && !/[A-Za-z]/.test(src[i])) {
+          const single = src[i++];
+          return single === "." ? "" : single;
+        }
+        const name = readCommandName();
+        if (name === "lt") return "<";
+        if (name === "gt") return ">";
+        if (name === "langle") return "⟨";
+        if (name === "rangle") return "⟩";
+        return SYMBOLS[name] || GREEK[name] || "";
+      }
+      const ch = src[i++];
+      return ch === "." ? "" : ch;
+    }
+
+    function wrapFracPart(expr) {
+      const text = String(expr || "").trim();
+      if (!text) return "";
+      if (/^\(.*\)$/.test(text)) return text;
+      if (/^[A-Za-z0-9.'′°²³¹⁰⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾₀₁₂₃₄₅₆₇₈₉ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓπθαβγδλμσφωϕ]+$/.test(text)) {
+        return text;
+      }
+      return "(" + text + ")";
+    }
+
+    function skipBraced() {
+      skipSpaces();
+      if (src[i] !== "{") return;
+      let depth = 0;
+      while (i < src.length) {
+        if (src[i] === "{") depth++;
+        else if (src[i] === "}") {
+          depth--;
+          if (depth === 0) { i++; break; }
+        }
+        i++;
+      }
+    }
+
+    function parseCommand(name) {
+      if (!name) return "";
+      if (name === " " || name === "," || name === ":" || name === ";") return " ";
+      if (name === "!" || name === "limits" || name === "nolimits" ||
+          name === "displaystyle" || name === "textstyle" ||
+          name === "scriptstyle" || name === "scriptscriptstyle") {
+        return "";
+      }
+      if (name === "quad" || name === "qquad" || name === "enspace" ||
+          name === "thinspace" || name === "medspace" || name === "thickspace") {
+        return " ";
+      }
+      if (name === "{" || name === "}" || name === "%" || name === "$" ||
+          name === "&" || name === "#" || name === "_") {
+        return name;
+      }
+      if (name === "left" || name === "right" || name === "middle") {
+        return readDelimiter();
+      }
+      if (name === "frac" || name === "dfrac" || name === "tfrac" || name === "cfrac") {
+        const num = parseArgument();
+        const den = parseArgument();
+        return wrapFracPart(num) + "/" + wrapFracPart(den);
+      }
+      if (name === "sqrt") {
+        skipSpaces();
+        let index = "";
+        if (src[i] === "[") {
+          let depth = 0;
+          let j = i + 1;
+          for (; j < src.length; j++) {
+            if (src[j] === "[") depth++;
+            else if (src[j] === "]") {
+              if (depth === 0) break;
+              depth--;
+            }
+          }
+          if (j < src.length) {
+            index = parseFragment(src.slice(i + 1, j));
+            i = j + 1;
+          }
+        }
+        const body = parseArgument();
+        const prefix = index ? mapScript(index, SUPERSCRIPT, "^") : "";
+        return prefix + "√(" + body + ")";
+      }
+      if (name === "binom" || name === "dbinom" || name === "tbinom") {
+        return "C(" + parseArgument() + ", " + parseArgument() + ")";
+      }
+      if (name === "text" || name === "textrm" || name === "textbf" ||
+          name === "textit" || name === "mathrm" || name === "mathbf" ||
+          name === "mathit" || name === "mathsf" || name === "mathtt" ||
+          name === "operatorname" || name === "mbox" || name === "boldsymbol" ||
+          name === "bm") {
+        return parseArgument();
+      }
+      if (name === "begin" || name === "end") {
+        skipBraced();
+        return "";
+      }
+      if (name === "overline" || name === "bar") return parseArgument() + "\u0305";
+      if (name === "underline") return parseArgument();
+      if (name === "hat" || name === "widehat") return parseArgument() + "\u0302";
+      if (name === "tilde" || name === "widetilde") return parseArgument() + "\u0303";
+      if (name === "vec") return parseArgument() + "\u20d7";
+      if (name === "dot") return parseArgument() + "\u0307";
+      if (name === "ddot") return parseArgument() + "\u0308";
+      if (name === "not") {
+        skipSpaces();
+        if (src[i] === "=") { i++; return "≠"; }
+        if (src[i] === "\\") { i++; return SYMBOLS[readCommandName()] ? "∉" : "¬"; }
+        return "¬";
+      }
+      if (GREEK[name]) return GREEK[name];
+      if (SYMBOLS[name]) return SYMBOLS[name];
+      if (FUNCTIONS[name]) return " " + FUNCTIONS[name];
+      return name;
+    }
+
+    const result = parseUntil("");
+    return result
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n[ \t]+/g, "\n")
+      .replace(/[ \t]{2,}/g, " ")
+      .replace(/\([ \t]+/g, "(")
+      .replace(/[ \t]+\)/g, ")")
+      .replace(/[ \t]+([,.;:])/g, "$1")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
+  // Reproduce the visible problem-pane content (prose + rendered math) as
+  // plain text so a dragged question lands on the sheet exactly as read.
+  function questionCopyText(qData) {
+    if (!qData) return "";
+    const holder = document.createElement("div");
+    holder.style.cssText =
+      "position:absolute;left:-99999px;top:0;width:640px;" +
+      "opacity:0;pointer-events:none;white-space:pre-wrap;";
+    holder.setAttribute("aria-hidden", "true");
+    document.body.appendChild(holder);
+
+    const textEl = document.createElement("div");
+    if (window.renderMixedText) {
+      window.renderMixedText(textEl, qData.question_text || "");
+    } else {
+      textEl.textContent = qData.question_text || "";
+    }
+    holder.appendChild(textEl);
+
+    const normText = (window.cleanLatex
+      ? window.cleanLatex(qData.question_text || "")
+      : String(qData.question_text || "")).replace(/\s+/g, "");
+    const normExpr = (window.cleanLatex
+      ? window.cleanLatex(qData.question_latex || "")
+      : String(qData.question_latex || "")).replace(/\s+/g, "");
+    if (qData.question_latex && !(normExpr && normText.includes(normExpr))) {
+      const mathEl = document.createElement("div");
+      if (window.renderDualMath) {
+        window.renderDualMath(mathEl, qData.question_latex);
+      } else {
+        mathEl.textContent = qData.question_latex;
+      }
+      holder.appendChild(mathEl);
+    }
+
+    // KaTeX renders a hidden MathML copy next to the visible HTML, which
+    // would otherwise duplicate every formula. Replace each rendered formula
+    // with its readable source expression instead.
+    Array.prototype.forEach.call(holder.querySelectorAll(".katex"), function (node) {
+      const annotation = node.querySelector('annotation[encoding="application/x-tex"]');
+      const readable = readableLatex(
+        annotation ? annotation.textContent : node.textContent
+      );
+      const replacement = document.createElement("span");
+      replacement.textContent = readable;
+      node.replaceWith(replacement);
+    });
+
+    const out = (holder.innerText || holder.textContent || "")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    holder.remove();
+    return out;
+  }
+  window.__wbQuestionCopyText = questionCopyText;
+
+  function enableQuestionDrag(node, getText) {
+    if (!node) return;
+    node.setAttribute("draggable", "true");
+    node.title = "Drag this question onto the sheet to copy it";
+    node.addEventListener("dragstart", function (ev) {
+      // Child drag sources (test question cards live inside the question box)
+      // own their own payload; never overwrite them as the event bubbles.
+      if (ev.target !== node) return;
+      const text = (getText() || "").trim();
+      if (!text) {
+        ev.preventDefault();
+        return;
+      }
+      try {
+        ev.dataTransfer.effectAllowed = "copy";
+        ev.dataTransfer.setData(
+          "application/x-mm-question",
+          JSON.stringify({ text: text })
+        );
+        ev.dataTransfer.setData("text/plain", text);
+      } catch (_) {}
+      document.body.classList.add("mm-question-dragging");
+      node.classList.add("mm-question-dragging");
+      if (window.__wbSessionToast) {
+        window.__wbSessionToast("Drop the question on the sheet to copy it.");
+      }
+    });
+    node.addEventListener("dragend", function (ev) {
+      if (ev.target !== node) return;
+      document.body.classList.remove("mm-question-dragging");
+      node.classList.remove("mm-question-dragging");
+    });
+  }
+
+  enableQuestionDrag(
+    document.getElementById("generatedQuestionBox"),
+    function () {
+      const cur = window.__currentQuestion;
+      const fromData = questionCopyText(cur);
+      if (fromData) return fromData;
+      const textEl = document.getElementById("genQuestionText");
+      const mathEl = document.getElementById("genQuestionMath");
+      return [
+        textEl ? textEl.innerText : "",
+        mathEl && !mathEl.classList.contains("hidden") ? mathEl.innerText : ""
+      ].filter(Boolean).join("\n\n");
+    }
+  );
+
   genQuestionBtn.addEventListener("click", async function () {
     genQuestionBtn.disabled = true;
     const origLabel = genQuestionBtn.textContent;
@@ -237,6 +656,10 @@ window.__wbIsExamMode = function () {
         fd.append("topic", document.getElementById("topicSelect").value);
         const trackEl = document.getElementById("trackSelect");
         if (trackEl) fd.append("track", trackEl.value);
+        const subtopicEl = document.getElementById("subtopicSelect");
+        if (subtopicEl && subtopicEl.value) {
+          fd.append("target_sub_skill", subtopicEl.value);
+        }
         fd.append("exam_type", document.getElementById("examTypeSelect").value);
 
         const res = await fetch("/generate-question", { method: "POST", body: fd });
@@ -778,17 +1201,6 @@ window.loadProblemOntoWhiteboard = function (item) {
 
 // Boot whiteboard from Dashboard URL params (?retry=<id> or ?topic=...&skill=...&auto=1)
 (function () {
-  let pendingTargetSubSkill = '';
-  const origFetch = window.fetch;
-  window.fetch = function (input, init) {
-    const url = typeof input === 'string' ? input : (input && input.url) || '';
-    if (url.includes('/generate-question') && init && init.body instanceof FormData && pendingTargetSubSkill) {
-      init.body.set('target_sub_skill', pendingTargetSubSkill);
-      pendingTargetSubSkill = '';
-    }
-    return origFetch.apply(this, arguments);
-  };
-
   window.addEventListener('DOMContentLoaded', async () => {
     const params = new URLSearchParams(window.location.search);
     const retryId = params.get('retry');
@@ -812,7 +1224,15 @@ window.loadProblemOntoWhiteboard = function (item) {
     if (topic && document.getElementById('topicSelect')) document.getElementById('topicSelect').value = topic;
     if (track && document.getElementById('trackSelect')) document.getElementById('trackSelect').value = track;
     if (mode && document.getElementById('sessionModeSelect')) document.getElementById('sessionModeSelect').value = mode;
-    if (skill) pendingTargetSubSkill = skill;
+    const subEl = document.getElementById('subtopicSelect');
+    if (subEl && window.MM_populateSubtopicSelect) {
+      window.MM_populateSubtopicSelect(
+        subEl,
+        (document.getElementById('topicSelect') || {}).value || topic || 'differentiation',
+        (document.getElementById('trackSelect') || {}).value || track || 'METHODS',
+        skill || ''
+      );
+    }
     if (auto === '1' && document.getElementById('genQuestionBtn') && !window.__wbSessionAutoHandlesBoot) {
       document.getElementById('genQuestionBtn').click();
     }
@@ -2373,10 +2793,19 @@ window.loadProblemOntoWhiteboard = function (item) {
   };
   window.__wbHasMainInk = function () {
     if (!workspace) return false;
+    const hasSubmission = function (opList) {
+      if (window.Whiteboard && typeof window.Whiteboard.opsHaveSubmissionInk === "function") {
+        return window.Whiteboard.opsHaveSubmissionInk(opList);
+      }
+      return !!(opList && opList.length);
+    };
     if (workspace.active.kind === "main") {
-      return !!(window.Whiteboard && window.Whiteboard.serializeState().ops.length);
+      return !!(window.Whiteboard &&
+        (typeof window.Whiteboard.hasSubmissionInk === "function"
+          ? window.Whiteboard.hasSubmissionInk()
+          : window.Whiteboard.serializeState().ops.length));
     }
-    return !!(workspace.main && workspace.main.ops && workspace.main.ops.length);
+    return hasSubmission(workspace.main && workspace.main.ops || []);
   };
 
   // Flush the live canvas into the active workspace and persist all layers.

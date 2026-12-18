@@ -329,158 +329,30 @@
     renderMath(subEl);
   }
 
-  const SUBTOPIC_CATALOG = {
-    functions_and_graphs: {
-      label: 'Functions & Graphs',
-      METHODS: [
-        ['domain_and_range', 'Domain, Range & Maximal Intervals'],
-        ['inverse_function', 'Inverse Functions & Restrictions'],
-        ['composite_function', 'Composite Functions'],
-        ['asymptotes', 'Hyperbolas, Truncus & Asymptotes'],
-      ],
-      SPECIALIST: [
-        ['partial_fractions', 'Rational Functions & Partial Fractions'],
-        ['oblique_or_rational_function', 'Oblique & Vertical Asymptotes'],
-        ['conic_sections', 'Ellipses, Hyperbolas & Conics'],
-        ['complex_numbers', 'Complex Numbers, De Moivre, nth Roots & Conjugate Roots'],
-      ],
-    },
-    exponentials_logs_and_trig: {
-      label: 'Exponentials, Logs & Trig',
-      METHODS: [
-        ['exponential_equations', 'Exponential Graphs & Equations'],
-        ['logarithm_laws', 'Logarithm Laws & Natural Logs (log_e)'],
-        ['circular_functions', 'Circular Functions: Period & Amplitude'],
-        ['equation_solving', 'Solving Trig Equations in Radians'],
-      ],
-      SPECIALIST: [
-        ['inverse_circular_trig', 'Inverse Circular Functions (arcsin, arccos, arctan)'],
-        ['reciprocal_trig', 'Reciprocal Trig Functions (sec, csc, cot)'],
-        ['compound_or_double_angle', 'Compound & Double-Angle Identities'],
-        ['linear_trig_combination', 'Harmonic Form: R cos(x - alpha)'],
-      ],
-    },
-    differentiation: {
-      label: 'Differentiation',
-      METHODS: [
-        ['power_and_linearity', 'Powers, Tangents & Normals'],
-        ['chain_rule', 'Composite Functions (Chain Rule)'],
-        ['product_rule', 'Products of Functions (Product Rule)'],
-        ['quotient_rule', 'Quotients of Functions (Quotient Rule)'],
-        ['chain_rule + product_rule', 'Stationary Points & Combined Product-Chain'],
-        ['chain_rule + quotient_rule', 'Combined Quotient-Chain Applications'],
-      ],
-      SPECIALIST: [
-        ['inverse_circular_trig', 'Derivatives of Inverse Circular Functions'],
-        ['implicit_relation', 'Implicit Differentiation, Related Rates & Concavity'],
-        ['parametric_derivative', 'Parametric Curves & Derivatives'],
-        ['variable_base_and_exponent', 'Logarithmic Differentiation'],
-      ],
-    },
-    integration: {
-      label: 'Integration',
-      METHODS: [
-        ['antiderivative', 'Antiderivatives & Standard Forms'],
-        ['definite_integral', 'Definite Integrals & Fundamental Theorem'],
-        ['area_calculation', 'Area Under & Between Curves'],
-        ['average_value', 'Average Value of a Function'],
-      ],
-      SPECIALIST: [
-        ['integration_by_substitution', 'Integration by Substitution'],
-        ['integration_by_parts', 'Integration by Parts, Reduction & Arc/Surface Length'],
-        ['inverse_circular_integral', 'Inverse Circular Antiderivatives'],
-        ['differential_equation', 'Differential Equations, Slope Fields & Euler Method'],
-      ],
-    },
-    probability_and_statistics: {
-      label: 'Probability & Statistics',
-      METHODS: [
-        ['binomial_distribution', 'Discrete & Binomial Distributions'],
-        ['continuous_pdf', 'Continuous Probability Density Functions'],
-        ['normal_distribution', 'Normal Distribution & Z-Scores'],
-        ['statistical_inference', 'Sampling & Proportion Confidence Intervals'],
-      ],
-      SPECIALIST: [
-        ['linear_combination_of_rvs', 'Linear Combinations of Random Variables'],
-        ['sample_mean_and_clt', 'Sample Mean & Central Limit Theorem'],
-        ['confidence_interval_for_mean', 'Confidence Intervals for the Mean'],
-        ['hypothesis_testing', 'Hypothesis Testing, p-Values & Errors'],
-      ],
-    },
-  };
-
-  function populateSubTopicSelect() {
-    const subSel = document.getElementById('dashTopic');
-    const trackSel = document.getElementById('dashTrack');
-    if (!subSel) return;
-
-    const track = (trackSel && trackSel.value) || 'METHODS';
-    subSel.innerHTML = '';
-
-    const appendOptions = (target, slug, items) => {
-      items.forEach(([skillKey, skillLabel]) => {
-        const opt = document.createElement('option');
-        opt.value = `${slug}::${skillKey}`;
-        opt.textContent = skillLabel;
-        target.appendChild(opt);
-      });
-    };
-
-    const appendTopicGroup = (slug, includeTopicHeader) => {
-      const entry = SUBTOPIC_CATALOG[slug];
-      if (!entry) return;
-      const coreItems = entry.METHODS || [];
-      const extItems = entry.SPECIALIST || [];
-
-      if (includeTopicHeader) {
-        const group = document.createElement('optgroup');
-        group.label = entry.label;
-        const allOpt = document.createElement('option');
-        allOpt.value = `${slug}::`;
-        allOpt.textContent = `All ${entry.label}`;
-        group.appendChild(allOpt);
-        appendOptions(group, slug, coreItems);
-        if (track === 'SPECIALIST' && extItems.length) {
-          appendOptions(group, slug, extItems);
-        }
-        subSel.appendChild(group);
-        return;
-      }
-
-      const allOpt = document.createElement('option');
-      allOpt.value = `${slug}::`;
-      allOpt.textContent = `All ${entry.label} Units`;
-      subSel.appendChild(allOpt);
-
-      if (track === 'SPECIALIST') {
-        const coreGroup = document.createElement('optgroup');
-        coreGroup.label = 'Core Foundations (Methods)';
-        appendOptions(coreGroup, slug, coreItems);
-        subSel.appendChild(coreGroup);
-
-        const extGroup = document.createElement('optgroup');
-        extGroup.label = 'Specialist Extensions';
-        appendOptions(extGroup, slug, extItems);
-        subSel.appendChild(extGroup);
-      } else {
-        appendOptions(subSel, slug, coreItems);
-      }
-    };
-
-    Object.keys(SUBTOPIC_CATALOG).forEach(slug => appendTopicGroup(slug, true));
-    syncDrillButton();
+  function syncSubtopicSelect(subtopicSel, topicSel, trackSel, selected) {
+    if (!subtopicSel) return;
+    const topic = topicSel ? topicSel.value : 'differentiation';
+    const track = trackSel ? trackSel.value : 'METHODS';
+    if (typeof window.MM_populateSubtopicSelect === 'function') {
+      window.MM_populateSubtopicSelect(subtopicSel, topic, track, selected == null ? '' : selected);
+    }
   }
 
-  function syncDrillButton() {
-    const drillBtn = document.getElementById('startDrillBtn');
-    const topicSel = document.getElementById('dashTopic');
-    if (!drillBtn || !topicSel) return;
-    const raw = topicSel.value || '';
-    const subSkill = raw.includes('::') ? raw.split('::', 2)[1] : '';
-    drillBtn.disabled = !subSkill;
-    drillBtn.title = subSkill
-      ? 'Start a 10-question drill for the selected sub-skill'
-      : 'Select a specific sub-skill above to start a Drill';
+  function initWorkflowTopicPicker(topicSel, subtopicSel, trackSel) {
+    if (topicSel && typeof window.MM_populateTopicSelect === 'function') {
+      window.MM_populateTopicSelect(topicSel, topicSel.value || 'differentiation');
+    }
+    syncSubtopicSelect(subtopicSel, topicSel, trackSel, '');
+    if (topicSel) {
+      topicSel.addEventListener('change', () => {
+        syncSubtopicSelect(subtopicSel, topicSel, trackSel, '');
+      });
+    }
+    if (trackSel) {
+      trackSel.addEventListener('change', () => {
+        syncSubtopicSelect(subtopicSel, topicSel, trackSel, '');
+      });
+    }
   }
 
   document.querySelectorAll('.role-tab').forEach(btn => {
@@ -501,73 +373,107 @@
     });
   }
 
-  const trackSel = document.getElementById('dashTrack');
-  if (trackSel) {
-    trackSel.addEventListener('change', () => {
-      populateSubTopicSelect();
-    });
-  }
-
-  const launchTopicSel = document.getElementById('dashTopic');
-  if (launchTopicSel) {
-    launchTopicSel.addEventListener('change', syncDrillButton);
-  }
-
-  populateSubTopicSelect();
-
   function launchWhiteboard(mode, options) {
     options = options || {};
-    let topicSlug = '';
-    let subSkill = '';
-    if (options.topic) {
-      topicSlug = options.topic;
-    } else {
-      const rawVal = document.getElementById('dashTopic').value || 'differentiation::';
-      const parts = rawVal.includes('::') ? rawVal.split('::', 2) : [rawVal, ''];
-      topicSlug = parts[0];
-      subSkill = parts[1];
-    }
+    const topicSlug = String(options.topic || 'differentiation').toLowerCase();
+    const track = options.track || 'METHODS';
+    const subtopic = String(options.subtopic || options.skill || '').trim();
     const isTest = mode === 'sac' || mode === 'mock_exam';
     const params = {
-      topic: topicSlug || 'differentiation',
-      track: options.track || document.getElementById('dashTrack').value,
+      topic: topicSlug,
+      track: track,
       mode: mode,
       auto: '1',
     };
-    if (subSkill && mode === 'drill') {
-      params.skill = subSkill;
-    }
-    if (isTest) {
-      params.test = '1';
-    }
-    if (options.testId) {
-      params.test_id = options.testId;
-    }
-    if (options.examType) {
-      params.exam_type = options.examType;
-    }
+    if (subtopic) params.skill = subtopic;
+    if (isTest) params.test = '1';
+    if (options.testId) params.test_id = options.testId;
+    if (options.examType) params.exam_type = options.examType;
     window.location.href = whiteboardUrl(params);
   }
 
+  /* ---------- Start Practice / Drill workflow selection ---------- */
+  const practiceModal = document.getElementById('practiceModal');
+  const practiceModalTitle = document.getElementById('practiceModalTitle');
+  const practiceModalNote = document.getElementById('practiceModalNote');
+  const practiceTopicSelect = document.getElementById('practiceTopicSelect');
+  const practiceSubtopicSelect = document.getElementById('practiceSubtopicSelect');
+  const practiceTrackSelect = document.getElementById('practiceTrackSelect');
+  const practiceModalError = document.getElementById('practiceModalError');
+  const beginPracticeBtn = document.getElementById('beginPracticeBtn');
   const startPracticeBtn = document.getElementById('startPracticeBtn');
-  if (startPracticeBtn) {
-    startPracticeBtn.addEventListener('click', () => launchWhiteboard('practice'));
-  }
   const startDrillBtn = document.getElementById('startDrillBtn');
-  if (startDrillBtn) {
-    startDrillBtn.addEventListener('click', () => launchWhiteboard('drill'));
+  let practiceModalMode = 'practice';
+
+  initWorkflowTopicPicker(practiceTopicSelect, practiceSubtopicSelect, practiceTrackSelect);
+
+  function showPracticeModalError(message) {
+    if (!practiceModalError) return;
+    practiceModalError.textContent = message || '';
+    practiceModalError.hidden = !message;
   }
 
-  // "Take Test" workflow: type of test + topic + track, then start timed test.
+  function openPracticeModal(mode) {
+    if (!practiceModal) return;
+    practiceModalMode = mode === 'drill' ? 'drill' : 'practice';
+    const drill = practiceModalMode === 'drill';
+    if (practiceModalTitle) practiceModalTitle.textContent = drill ? 'Start Drill' : 'Start Practice';
+    if (practiceModalNote) {
+      practiceModalNote.textContent = drill
+        ? 'Choose a topic and the specific subtopic to drill. Drill needs one subtopic.'
+        : 'Choose a topic and subtopic. Leave Subtopic on “All” to practise across the whole topic.';
+    }
+    if (beginPracticeBtn) beginPracticeBtn.textContent = drill ? 'Start Drill →' : 'Start Practice →';
+    showPracticeModalError('');
+    practiceModal.hidden = false;
+    if (practiceTopicSelect) practiceTopicSelect.focus();
+  }
+
+  function closePracticeModal() {
+    if (practiceModal) practiceModal.hidden = true;
+    showPracticeModalError('');
+  }
+
+  if (startPracticeBtn) {
+    startPracticeBtn.addEventListener('click', () => openPracticeModal('practice'));
+  }
+  if (startDrillBtn) {
+    startDrillBtn.addEventListener('click', () => openPracticeModal('drill'));
+  }
+  const cancelPracticeModalBtn = document.getElementById('cancelPracticeModalBtn');
+  if (cancelPracticeModalBtn) cancelPracticeModalBtn.addEventListener('click', closePracticeModal);
+  if (practiceModal) {
+    practiceModal.addEventListener('click', (ev) => {
+      if (ev.target === practiceModal) closePracticeModal();
+    });
+  }
+  if (beginPracticeBtn) {
+    beginPracticeBtn.addEventListener('click', () => {
+      const topic = practiceTopicSelect ? practiceTopicSelect.value : 'differentiation';
+      const track = practiceTrackSelect ? practiceTrackSelect.value : 'METHODS';
+      const subtopic = practiceSubtopicSelect ? practiceSubtopicSelect.value : '';
+      if (practiceModalMode === 'drill' && !subtopic) {
+        showPracticeModalError('Choose a specific subtopic to start a focused Drill.');
+        if (practiceSubtopicSelect) practiceSubtopicSelect.focus();
+        return;
+      }
+      launchWhiteboard(practiceModalMode, { topic, track, subtopic });
+    });
+  }
+
+  /* ---------- Take Test workflow selection ---------- */
   const takeTestModal = document.getElementById('takeTestModal');
   const openTestModalBtn = document.getElementById('openTestModalBtn');
   const cancelTestModalBtn = document.getElementById('cancelTestModalBtn');
   const beginTestBtn = document.getElementById('beginTestBtn');
   const testTypeSelect = document.getElementById('testTypeSelect');
   const testTopicSelect = document.getElementById('testTopicSelect');
+  const testSubtopicSelect = document.getElementById('testSubtopicSelect');
   const testTrackSelect = document.getElementById('testTrackSelect');
   const testIdInput = document.getElementById('testIdInput');
   const testModalError = document.getElementById('testModalError');
+
+  initWorkflowTopicPicker(testTopicSelect, testSubtopicSelect, testTrackSelect);
 
   function showTestModalError(message) {
     if (!testModalError) return;
@@ -579,19 +485,6 @@
     if (!takeTestModal) return;
     showTestModalError('');
     if (testIdInput) testIdInput.value = '';
-    const dashTopicSel = document.getElementById('dashTopic');
-    if (dashTopicSel && testTopicSelect) {
-      const slug = (dashTopicSel.value || '').split('::')[0];
-      const hasOption = Array.prototype.some.call(
-        testTopicSelect.options,
-        (opt) => opt.value === slug
-      );
-      if (slug && hasOption) testTopicSelect.value = slug;
-    }
-    const dashTrackSel = document.getElementById('dashTrack');
-    if (dashTrackSel && testTrackSelect) {
-      testTrackSelect.value = dashTrackSel.value;
-    }
     takeTestModal.hidden = false;
     if (testTypeSelect) testTypeSelect.focus();
   }
@@ -605,15 +498,19 @@
     takeTestModal.addEventListener('click', (ev) => {
       if (ev.target === takeTestModal) closeTestModal();
     });
-    document.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape' && !takeTestModal.hidden) closeTestModal();
-    });
   }
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape') return;
+    if (takeTestModal && !takeTestModal.hidden) closeTestModal();
+    if (practiceModal && !practiceModal.hidden) closePracticeModal();
+  });
+
   if (beginTestBtn) {
     beginTestBtn.addEventListener('click', async () => {
       const mode = testTypeSelect ? testTypeSelect.value : 'sac';
       const topic = testTopicSelect ? testTopicSelect.value : 'differentiation';
       const track = testTrackSelect ? testTrackSelect.value : 'METHODS';
+      const subtopic = testSubtopicSelect ? testSubtopicSelect.value : '';
       const typedTestId = (testIdInput ? testIdInput.value : '').trim().toUpperCase();
       showTestModalError('');
       beginTestBtn.disabled = true;
@@ -625,9 +522,10 @@
         let launchTopic = topic;
         let launchTrack = track;
         let launchExamType = 'short-answer';
+        let launchSubtopic = subtopic;
         if (typedTestId) {
           // Existing server-side test paper: every candidate receives the same
-          // stored questions until one candidate completes it.
+          // stored questions until one candidate attempts/completes it.
           const res = await fetch('/tests/' + encodeURIComponent(typedTestId));
           if (res.status === 404) throw new Error('Test ID not found.');
           if (!res.ok) throw new Error('Could not load that test paper.');
@@ -639,6 +537,7 @@
           launchTopic = paper.topic || launchTopic;
           launchTrack = paper.track || launchTrack;
           launchExamType = paper.exam_type || launchExamType;
+          launchSubtopic = paper.target_sub_skill || '';
           testId = paper.test_id || typedTestId;
         } else {
           // New fixed test paper stored in SQLite. Questions are filled in on
@@ -649,10 +548,12 @@
           fd.append('track', track);
           fd.append('exam_type', 'short-answer');
           fd.append('total', '10');
+          if (subtopic) fd.append('target_sub_skill', subtopic);
           const res = await fetch('/tests', { method: 'POST', body: fd });
           if (!res.ok) throw new Error('Could not create the test paper.');
           const paper = await res.json();
           testId = paper.test_id || '';
+          launchSubtopic = paper.target_sub_skill || subtopic;
           if (!testId) throw new Error('The server did not return a Test ID.');
         }
         launchWhiteboard(launchMode, {
@@ -660,6 +561,7 @@
           track: launchTrack,
           examType: launchExamType,
           testId: testId,
+          subtopic: launchSubtopic,
         });
       } catch (err) {
         showTestModalError(err && err.message ? err.message : 'Could not start the test.');

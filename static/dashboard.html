@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
-  <link rel="stylesheet" href="/static/dashboard.css?v=6" />
+  <link rel="stylesheet" href="/static/dashboard.css?v=7" />
 </head>
 <body>
   <header class="dash-topbar">
@@ -28,12 +28,42 @@
     </div>
   </header>
 
+  <!-- ========== START PRACTICE / DRILL WORKFLOW MODAL ========== -->
+  <div id="practiceModal" class="test-modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="practiceModalTitle">
+    <div class="test-modal-card">
+      <h2 id="practiceModalTitle">Start Practice</h2>
+      <p id="practiceModalNote" class="test-modal-note">
+        Choose a topic and subtopic. Leave Subtopic on “All” to practise across the whole topic.
+      </p>
+      <label class="test-modal-field">
+        <span>Topic</span>
+        <select id="practiceTopicSelect"></select>
+      </label>
+      <label class="test-modal-field">
+        <span>Subtopic</span>
+        <select id="practiceSubtopicSelect" title="Practice subtopic"></select>
+      </label>
+      <label class="test-modal-field">
+        <span>Track</span>
+        <select id="practiceTrackSelect">
+          <option value="METHODS">Methods</option>
+          <option value="SPECIALIST">Specialist</option>
+        </select>
+      </label>
+      <div id="practiceModalError" class="test-modal-error" role="alert" hidden></div>
+      <div class="test-modal-actions">
+        <button type="button" id="cancelPracticeModalBtn" class="btn-secondary">Cancel</button>
+        <button type="button" id="beginPracticeBtn" class="btn-primary">Start Practice →</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ========== TAKE TEST WORKFLOW MODAL ========== -->
   <div id="takeTestModal" class="test-modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="takeTestTitle">
     <div class="test-modal-card">
       <h2 id="takeTestTitle">Take Test</h2>
       <p class="test-modal-note">
-        Choose the test type and topic. Tests are timed 10-question series — hints and worked
+        Choose the test type, topic and subtopic. Tests are timed 10-question series — hints and worked
         solutions are locked, answers are saved per question, and evaluation runs when you click Finish Test.
       </p>
       <label class="test-modal-field">
@@ -45,13 +75,11 @@
       </label>
       <label class="test-modal-field">
         <span>Topic</span>
-        <select id="testTopicSelect">
-          <option value="functions_and_graphs">Functions &amp; Graphs</option>
-          <option value="exponentials_logs_and_trig">Exponentials, Logs &amp; Trig</option>
-          <option value="differentiation" selected>Differentiation</option>
-          <option value="integration">Integration</option>
-          <option value="probability_and_statistics">Probability &amp; Statistics</option>
-        </select>
+        <select id="testTopicSelect"></select>
+      </label>
+      <label class="test-modal-field">
+        <span>Subtopic</span>
+        <select id="testSubtopicSelect" title="Test subtopic"></select>
       </label>
       <label class="test-modal-field">
         <span>Track</span>
@@ -83,35 +111,22 @@
     <section class="session-launcher" aria-label="Start a session">
       <div class="session-launcher-head">
         <h2>Start a Session</h2>
-        <p>Choose a topic and track, then pick Practice or Drill. Take Test opens a separate test setup dialog.</p>
-      </div>
-      <div class="session-launcher-controls">
-        <label class="launch-field">
-          <span>Topic / sub-skill</span>
-          <select id="dashTopic" title="Topic or sub-skill" aria-label="Topic or sub-skill"></select>
-        </label>
-        <label class="launch-field">
-          <span>Track</span>
-          <select id="dashTrack" title="Track">
-            <option value="METHODS">Methods</option>
-            <option value="SPECIALIST">Specialist</option>
-          </select>
-        </label>
+        <p>Pick Practice, Drill or Take Test, then choose the topic and subtopic inside the workflow.</p>
       </div>
       <div class="session-mode-cards">
         <div class="session-mode-card">
           <h3>Practice</h3>
-          <p>10 questions across the whole selected topic, with hints, worked solutions and instant scoring.</p>
+          <p>10 questions across the selected topic or subtopic, with hints, worked solutions and instant scoring. Choose topic and subtopic next.</p>
           <button type="button" id="startPracticeBtn" class="btn-primary">Start Practice →</button>
         </div>
         <div class="session-mode-card">
           <h3>Drill</h3>
-          <p>10 questions focused on the selected sub-skill, with hints, worked solutions and instant scoring.</p>
-          <button type="button" id="startDrillBtn" class="btn-primary" disabled title="Select a specific sub-skill above to start a Drill">Start Drill →</button>
+          <p>10 questions focused on a specific subtopic, with hints, worked solutions and instant scoring. Choose topic and subtopic next.</p>
+          <button type="button" id="startDrillBtn" class="btn-primary">Start Drill →</button>
         </div>
         <div class="session-mode-card test-mode-card">
           <h3>Take Test</h3>
-          <p>Timed SAC or Mock Exam. Hints are locked; evaluation runs after Finish Test. You will choose the test type, topic and track next.</p>
+          <p>Timed SAC or Mock Exam. Hints are locked; evaluation runs after Finish Test. Choose test type, topic and subtopic next.</p>
           <button type="button" id="openTestModalBtn" class="btn-test">Take Test…</button>
         </div>
       </div>
@@ -192,6 +207,7 @@
     </div>
   </main>
 
-  <script src="/static/dashboard.js?v=9"></script>
+  <script src="/static/topic-catalog.js?v=1"></script>
+  <script src="/static/dashboard.js?v=10"></script>
 </body>
 </html>

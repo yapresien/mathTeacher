@@ -13,6 +13,7 @@ async def api_create_test(
     topic: str = Form("differentiation"),
     track: str = Form("METHODS"),
     exam_type: str = Form("short-answer"),
+    target_sub_skill: str = Form(""),
     total: int = Form(10),
     created_by: str = Form(""),
 ):
@@ -22,6 +23,7 @@ async def api_create_test(
         topic=topic,
         track=track,
         exam_type=exam_type,
+        target_sub_skill=target_sub_skill,
         total=total,
         created_by=created_by,
     )

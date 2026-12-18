@@ -130,7 +130,7 @@ body {
 }
 .test-modal-overlay[hidden] { display: none; }
 .test-modal-card {
-  width: min(440px, 100%);
+  width: min(480px, 100%);
   padding: 22px;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -157,6 +157,7 @@ body {
 }
 .test-modal-field select,
 .test-modal-field input {
+  width: 100%;
   padding: 9px 11px;
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.16);

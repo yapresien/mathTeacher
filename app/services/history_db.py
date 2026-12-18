@@ -100,6 +100,7 @@ def init_db() -> None:
                 topic TEXT NOT NULL DEFAULT 'differentiation',
                 track TEXT NOT NULL DEFAULT 'METHODS',
                 exam_type TEXT NOT NULL DEFAULT 'short-answer',
+                target_sub_skill TEXT DEFAULT '',
                 total INTEGER NOT NULL DEFAULT 10,
                 questions_json TEXT NOT NULL DEFAULT '[]',
                 status TEXT NOT NULL DEFAULT 'ready',
@@ -110,6 +111,13 @@ def init_db() -> None:
             )
             """
         )
+        existing_test_cols = {
+            row["name"] for row in conn.execute("PRAGMA table_info(tests)").fetchall()
+        }
+        if "target_sub_skill" not in existing_test_cols:
+            conn.execute(
+                "ALTER TABLE tests ADD COLUMN target_sub_skill TEXT DEFAULT ''"
+            )
 
 def detect_question_type(question_text: str, sub_skill: str) -> str:
     qt = (question_text or "").lower()
@@ -551,6 +559,7 @@ def create_test(
     topic: str = "differentiation",
     track: str = "METHODS",
     exam_type: str = "short-answer",
+    target_sub_skill: str = "",
     total: int = 10,
     created_by: str = "",
     questions: Optional[List[Any]] = None,
@@ -565,9 +574,9 @@ def create_test(
         conn.execute(
             """
             INSERT INTO tests (
-                test_id, mode, topic, track, exam_type, total,
+                test_id, mode, topic, track, exam_type, target_sub_skill, total,
                 questions_json, status, created_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?)
             """,
             (
                 test_id,
@@ -575,6 +584,7 @@ def create_test(
                 (topic or "differentiation").lower(),
                 (track or "METHODS").upper(),
                 (exam_type or "short-answer"),
+                (target_sub_skill or "").strip(),
                 count,
                 json.dumps(seed, ensure_ascii=False),
                 created_by or "",

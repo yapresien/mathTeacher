@@ -144,8 +144,15 @@ def test_dashboard_and_whiteboard_routes_render(client):
     assert "takeTestModal" in r_dash.text
     assert "testTypeSelect" in r_dash.text
     assert "testTopicSelect" in r_dash.text
+    assert "testSubtopicSelect" in r_dash.text
+    assert "practiceModal" in r_dash.text
+    assert "practiceTopicSelect" in r_dash.text
+    assert "practiceSubtopicSelect" in r_dash.text
+    assert "topic-catalog.js" in r_dash.text
     assert "dashAnalyticsScope" in r_dash.text
     assert "dashMode" not in r_dash.text
+    assert "dashTopic" not in r_dash.text
+    assert "dashTrack" not in r_dash.text
     assert "startSessionBtn" not in r_dash.text
     assert "startTestBtn" not in r_dash.text
     assert "dashTestMode" not in r_dash.text
@@ -154,4 +161,6 @@ def test_dashboard_and_whiteboard_routes_render(client):
     assert r_wb.status_code == 200
     assert "boardCanvas" in r_wb.text
     assert "sessionFinishBtn" in r_wb.text
+    assert "subtopicSelect" in r_wb.text
+    assert "topic-catalog.js" in r_wb.text
     assert "session-mode.js" in r_wb.text

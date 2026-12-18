@@ -397,7 +397,7 @@
     const grid = document.createElement("div");
     grid.className = "mm-scope-grid";
 
-    ["topicSelect", "trackSelect", "sessionModeSelect", "examTypeSelect"].forEach(
+    ["topicSelect", "subtopicSelect", "trackSelect", "sessionModeSelect", "examTypeSelect"].forEach(
       function (id) {
         const sel = document.getElementById(id);
         if (!sel) return;
